@@ -88,6 +88,51 @@ export const banksChecks: SelfCheck[] = [
       }),
   },
   {
+    id: 'banks.data',
+    name: 'Ver tudo do banco mostra saldos e faturas, sem CPF',
+    run: ({ scratch }) =>
+      scratch(async ({ banks, today }) => {
+        await banks.addPending('autoteste', null);
+        await banks.updateConnection('autoteste', { status: 'ok', suggestedName: 'Banco do autoteste' });
+        await banks.replaceAccounts('autoteste', [
+          { accountId: 'conta', kind: 'checking', name: 'Conta', balance: 100, currency: 'BRL' },
+          { accountId: 'cartao', kind: 'card', name: 'Cartão', balance: 300, currency: 'BRL', creditLimit: 5000 },
+        ]);
+        await banks.replaceBills('cartao', [
+          {
+            billId: 'autoteste-fatura',
+            accountId: 'cartao',
+            dueDate: today,
+            totalAmount: 812.4,
+            minimumPayment: 81.24,
+            currency: 'BRL',
+            details: {},
+          },
+        ]);
+        const pix = transaction({
+          amount: 50,
+          type: 'CREDIT',
+          paymentMethod: 'PIX',
+          description: 'PIX RECEBIDO 526.496.198-05',
+          payerName: 'Ana Lima',
+          payerDocument: '526.496.198-05',
+          date: today,
+        });
+        await banks.upsertTransactions([pix]);
+
+        const data = await banks.bankData('autoteste');
+        expectEqual(data.accounts[0]?.balance, 100, 'Saldo da conta');
+        expectEqual(data.cards[0]?.creditLimit, 5000, 'Limite do cartão');
+        expectEqual(data.cards[0]?.bills[0]?.total, 812.4, 'Fatura fechada');
+        const { transactions } = await banks.bankDataTransactions('autoteste', today.slice(0, 7));
+        expectEqual(transactions[0]?.counterpart, 'Ana Lima', 'Quem mandou o Pix');
+        expect(
+          !/526\.?496\.?198-?05/.test(JSON.stringify([data, transactions])),
+          'Um CPF apareceu em "Ver tudo do banco".',
+        );
+      }),
+  },
+  {
     id: 'banks.sync',
     name: 'Leitura dos bancos em dia',
     async run({ db, now }) {

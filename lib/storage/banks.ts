@@ -1,4 +1,5 @@
 import type { BankAlertSettings } from '../banks/alerts';
+import type { BankData, BankDataTransactions } from '../banks/data';
 import type { BankReview, BankReviewCounts } from '../banks/review';
 import type { BankCardDebt, BankReserve, BanksOverview } from '../banks/types';
 import type { Expense, Income, InstallmentPlan, Month } from '../budget/types';
@@ -69,6 +70,10 @@ export interface BanksRepository {
   getReserve(): Promise<BankReserve>;
   /** Marks what feeds the Reserva (both empty: back to typing it). */
   setReserve(accounts: string[], investments: string[]): Promise<BankReserve>;
+  /** "Ver tudo do banco": everything one bank sent, balances and bills included. */
+  getBankData(itemId: string): Promise<BankData>;
+  /** Every transaction one bank sent in a month (none: this month). */
+  getBankTransactions(itemId: string, month?: Month): Promise<BankDataTransactions>;
   disconnect(): Promise<void>;
 }
 
@@ -133,6 +138,13 @@ export class HttpBanksRepository implements BanksRepository {
     return apiRequest('PUT', '/banks/reserve', { accounts, investments });
   }
 
+  getBankData(itemId: string): Promise<BankData> {
+    return apiRequest('GET', `/banks/connections/${seg(itemId)}/data`);
+  }
+
+  getBankTransactions(itemId: string, month?: Month): Promise<BankDataTransactions> {
+    return apiRequest('GET', `/banks/connections/${seg(itemId)}/transactions${month ? `?month=${seg(month)}` : ''}`);
+  }
 
   disconnect(): Promise<void> {
     return apiRequest('DELETE', '/banks');

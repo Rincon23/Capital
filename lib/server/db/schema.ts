@@ -50,6 +50,7 @@ type DiagramContributionItem = Record<string, unknown>;
 type PricePoint = [date: string, close: number];
 import type { SelfTestResult, SelfTestTrigger } from '../../admin/types';
 import type { BankAlertSettings } from '../../banks/alerts';
+import type { BankAccountDetails, BankBillDetails, BankInvestmentDetails } from '../../banks/data';
 import type { BankAccountKind, BankConnectionStatus } from '../../banks/types';
 import type { NotificationCategory } from '../../notifications/types';
 import type { ReminderKind, TimeOfDay } from '../../reminders/types';
@@ -987,6 +988,8 @@ export const bankAccounts = pgTable(
     creditLimit: numeric('credit_limit', { mode: 'number' }),
     availableCredit: numeric('available_credit', { mode: 'number' }),
     dueDate: date('due_date', { mode: 'string' }),
+    /** The rest Pluggy sends about it (number, overdraft, brand…), for "Ver tudo do banco". */
+    details: jsonb('details').$type<BankAccountDetails>().notNull().default({}),
     /** The person marked it as part of their reserve (the Reserva's "Reserva em conta"). */
     feedsReserve: boolean('feeds_reserve').notNull().default(false),
     /** A card: the Capital card its purchases go on (null with `card_linked`: "não informado"). */
@@ -1055,6 +1058,8 @@ export const bankInvestments = pgTable(
     quantity: numeric('quantity', { precision: 24, scale: 8, mode: 'number' }),
     balance: numeric('balance', { mode: 'number' }),
     balanceAt: timestamp('balance_at', { withTimezone: true }),
+    /** The rest Pluggy sends about it (rate, issuer, dates…), for "Ver tudo do banco". */
+    details: jsonb('details').$type<BankInvestmentDetails>().notNull().default({}),
     feedsReserve: boolean('feeds_reserve').notNull().default(false),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
@@ -1124,6 +1129,36 @@ export const bankTransactions = pgTable(
       foreignColumns: [bankAccounts.userId, bankAccounts.accountId],
     }).onDelete('cascade'),
     index('bank_transactions_user_date_idx').on(t.userId, t.date),
+  ],
+);
+
+/**
+ * The closed bills of a bank card (Pluggy's GET /bills, which only has closed ones), for "Ver tudo
+ * do banco" only: the check and the Cartão never read them.
+ */
+export const bankBills = pgTable(
+  'bank_bills',
+  {
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => user.id, { onDelete: 'cascade' }),
+    billId: text('bill_id').notNull(),
+    accountId: text('account_id').notNull(),
+    dueDate: date('due_date', { mode: 'string' }).notNull(),
+    totalAmount: numeric('total_amount', { mode: 'number' }),
+    minimumPayment: numeric('minimum_payment', { mode: 'number' }),
+    currency: text('currency'),
+    /** Closing day, charges and payments, as `BankBillDetails`. */
+    details: jsonb('details').$type<BankBillDetails>().notNull().default({}),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.userId, t.billId] }),
+    foreignKey({
+      columns: [t.userId, t.accountId],
+      foreignColumns: [bankAccounts.userId, bankAccounts.accountId],
+    }).onDelete('cascade'),
   ],
 );
 

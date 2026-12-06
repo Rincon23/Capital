@@ -767,6 +767,16 @@ function ConnectionCard({
           ))}
         </ul>
       )}
+      {connection.accounts.length > 0 && (
+        // Apart from the check: the bank's balances, limits and bills show up only there.
+        <Link
+          href={`/bancos/dados?banco=${encodeURIComponent(connection.itemId)}`}
+          className="text-primary -mb-1 flex min-h-[40px] items-center justify-center gap-2 text-sm font-medium"
+        >
+          <Eye className="h-4 w-4" aria-hidden />
+          Ver tudo do banco
+        </Link>
+      )}
     </Card>
   );
 }

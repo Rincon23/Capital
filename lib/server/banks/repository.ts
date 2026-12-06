@@ -20,9 +20,21 @@ import {
   moneySide,
   type MoneySide,
 } from '@/lib/banks';
+import {
+  bankTextOf,
+  becameLabel,
+  hideDocuments,
+  type BankAccountDetails,
+  type BankBillDetails,
+  type BankData,
+  type BankDataTransactions,
+  type BankInvestmentDetails,
+} from '@/lib/banks/data';
+import { counterpartName, IGNORE_LABELS, ignoreReason, namesByDocument, shortName } from '@/lib/banks/review';
 import { round2 } from '@/lib/budget/money';
 import {
   bankAccounts,
+  bankBills,
   bankCategoryMemory,
   bankLinks,
   bankConnections,
@@ -33,6 +45,7 @@ import {
   cashSettings,
   expenses,
   incomes,
+  installments,
 } from '../db/schema';
 import type { Database } from '../db/types';
 import { HttpError } from '../httpError';
@@ -48,6 +61,19 @@ export interface StoredAccount {
   creditLimit?: number | null;
   availableCredit?: number | null;
   dueDate?: string | null;
+  /** The rest Pluggy sends about it, for "Ver tudo do banco". */
+  details?: BankAccountDetails;
+}
+
+/** A closed bill of a bank card, as the Capital keeps it. */
+export interface StoredBill {
+  billId: string;
+  accountId: string;
+  dueDate: string;
+  totalAmount: number | null;
+  minimumPayment: number | null;
+  currency: string | null;
+  details: BankBillDetails;
 }
 
 /** A tie made by hand from a bank transaction to an entry, with the entry as it is now. */
@@ -92,6 +118,7 @@ export interface StoredInvestment {
   quantity?: number | null;
   balance: number | null;
   balanceAt: Date | null;
+  details?: BankInvestmentDetails;
 }
 
 /** A transaction as the Capital keeps it (`bank_transactions`), without what it became. */
@@ -286,6 +313,7 @@ export class PostgresBanksRepository {
           quantity: investment.quantity ?? null,
           balance: investment.balance,
           balanceAt: investment.balanceAt,
+          ...(investment.details ? { details: investment.details } : {}),
         };
         await tx
           .insert(bankInvestments)
@@ -987,6 +1015,7 @@ export class PostgresBanksRepository {
           creditLimit: account.creditLimit ?? null,
           availableCredit: account.availableCredit ?? null,
           dueDate: account.dueDate ?? null,
+          ...(account.details ? { details: account.details } : {}),
         };
         await tx
           .insert(bankAccounts)
@@ -994,6 +1023,249 @@ export class PostgresBanksRepository {
           .onConflictDoUpdate({ target: [bankAccounts.userId, bankAccounts.accountId], set: values });
       }
     });
+  }
+
+  /**
+   * The closed bills of one card as the last read brought them, by Pluggy's id. A bill Pluggy no
+   * longer sends stays (it is history), and an empty read changes nothing.
+   */
+  async replaceBills(accountId: string, bills: StoredBill[]): Promise<void> {
+    if (bills.length === 0) return;
+    for (const bill of bills) {
+      const values = {
+        accountId,
+        dueDate: bill.dueDate,
+        totalAmount: bill.totalAmount,
+        minimumPayment: bill.minimumPayment,
+        currency: bill.currency,
+        details: bill.details,
+        updatedAt: new Date(),
+      };
+      await this.db
+        .insert(bankBills)
+        .values({ userId: this.userId, billId: bill.billId, ...values })
+        .onConflictDoUpdate({ target: [bankBills.userId, bankBills.billId], set: values });
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // "Ver tudo do banco": everything one bank sent (balances, limits and bills included)
+  // -------------------------------------------------------------------------
+
+  /** Everything one bank sent but its transactions; 404 when the bank is not this person's. */
+  async bankData(itemId: string): Promise<BankData> {
+    const [connection] = await this.db
+      .select()
+      .from(bankConnections)
+      .where(and(eq(bankConnections.userId, this.userId), eq(bankConnections.itemId, itemId)));
+    if (!connection) throw new HttpError(404, 'NOT_FOUND', 'Este banco não está mais no Capital +.');
+    const accounts = await this.db
+      .select()
+      .from(bankAccounts)
+      .where(and(eq(bankAccounts.userId, this.userId), eq(bankAccounts.itemId, itemId)))
+      .orderBy(asc(bankAccounts.createdAt), asc(bankAccounts.name));
+    const accountIds = accounts.map((account) => account.accountId);
+    const bills = accountIds.length
+      ? await this.db
+          .select()
+          .from(bankBills)
+          .where(and(eq(bankBills.userId, this.userId), inArray(bankBills.accountId, accountIds)))
+          .orderBy(desc(bankBills.dueDate))
+      : [];
+    const perBill = accountIds.length
+      ? await this.db
+          .select({ billId: bankTransactions.billId, count: sql<number>`count(*)::int` })
+          .from(bankTransactions)
+          .where(
+            and(
+              eq(bankTransactions.userId, this.userId),
+              inArray(bankTransactions.accountId, accountIds),
+              isNotNull(bankTransactions.billId),
+            ),
+          )
+          .groupBy(bankTransactions.billId)
+      : [];
+    const months = accountIds.length
+      ? await this.db
+          .select({ month: sql<string>`to_char(${bankTransactions.date}, 'YYYY-MM')`, count: sql<number>`count(*)::int` })
+          .from(bankTransactions)
+          .where(and(eq(bankTransactions.userId, this.userId), inArray(bankTransactions.accountId, accountIds)))
+          .groupBy(sql`1`)
+          .orderBy(sql`1`)
+      : [];
+    const investments = await this.db
+      .select()
+      .from(bankInvestments)
+      .where(and(eq(bankInvestments.userId, this.userId), eq(bankInvestments.itemId, itemId)))
+      .orderBy(desc(bankInvestments.balance), asc(bankInvestments.name));
+
+    const iso = (date: Date | null) => date?.toISOString() ?? null;
+    const billCounts = new Map(perBill.map((row) => [row.billId, row.count]));
+    const accountView = (account: (typeof accounts)[number]) => ({
+      id: account.accountId,
+      kind: account.kind,
+      name: account.name,
+      balance: account.balance,
+      balanceAt: iso(account.balanceAt),
+      currency: account.currency,
+      details: account.details,
+    });
+    return {
+      connection: {
+        itemId: connection.itemId,
+        name: connection.name ?? connection.suggestedName ?? (connection.status === 'pending' ? 'Banco chegando' : 'Banco'),
+        status: connection.status,
+        lastUpdatedAt: iso(connection.lastUpdatedAt),
+        nextAutoSyncAt: iso(connection.nextAutoSyncAt),
+        consentExpiresAt: iso(connection.consentExpiresAt),
+        createdAt: connection.createdAt.toISOString(),
+        checkedAt: iso(connection.checkedAt),
+      },
+      accounts: accounts.filter((account) => account.kind !== 'card').map(accountView),
+      cards: accounts
+        .filter((account) => account.kind === 'card')
+        .map((account) => ({
+          ...accountView(account),
+          creditLimit: account.creditLimit,
+          availableCredit: account.availableCredit,
+          dueDate: account.dueDate,
+          bills: bills
+            .filter((bill) => bill.accountId === account.accountId)
+            .map((bill) => ({
+              id: bill.billId,
+              dueDate: bill.dueDate,
+              total: bill.totalAmount,
+              minimumPayment: bill.minimumPayment,
+              currency: bill.currency,
+              details: bill.details,
+              transactions: billCounts.get(bill.billId) ?? 0,
+            })),
+        })),
+      investments: investments.map((investment) => ({
+        id: investment.investmentId,
+        name: investment.name,
+        type: investment.type,
+        subtype: investment.subtype,
+        code: investment.code,
+        isin: investment.isin,
+        quantity: investment.quantity,
+        balance: investment.balance,
+        balanceAt: iso(investment.balanceAt),
+        details: investment.details,
+      })),
+      transactionMonths: months.map((row) => row.month),
+      transactionCount: months.reduce((sum, row) => sum + row.count, 0),
+    };
+  }
+
+  /**
+   * Every transaction one bank sent in a month (YYYY-MM), the latest first, with what it became in
+   * the Capital. No CPF/CNPJ goes out: the other side is a name or nothing, and the bank's texts
+   * have their documents hidden.
+   */
+  async bankDataTransactions(itemId: string, month: string): Promise<BankDataTransactions> {
+    if (!(await this.hasConnection(itemId))) {
+      throw new HttpError(404, 'NOT_FOUND', 'Este banco não está mais no Capital +.');
+    }
+    const [year, monthNumber] = month.split('-').map(Number);
+    const from = `${month}-01`;
+    const to = `${month}-${String(new Date(Date.UTC(year, monthNumber, 0)).getUTCDate()).padStart(2, '0')}`;
+    const rows = await this.db
+      .select({
+        transaction: bankTransactions,
+        accountName: bankAccounts.name,
+        accountKind: bankAccounts.kind,
+        billDueDate: bankBills.dueDate,
+        expenseDescription: expenses.description,
+        incomeSource: incomes.source,
+        planName: installments.name,
+      })
+      .from(bankTransactions)
+      .innerJoin(
+        bankAccounts,
+        and(eq(bankAccounts.userId, bankTransactions.userId), eq(bankAccounts.accountId, bankTransactions.accountId)),
+      )
+      .leftJoin(bankBills, and(eq(bankBills.userId, bankTransactions.userId), eq(bankBills.billId, bankTransactions.billId)))
+      .leftJoin(
+        expenses,
+        and(
+          eq(expenses.userId, bankTransactions.userId),
+          eq(expenses.id, bankTransactions.entryId),
+          eq(expenses.month, bankTransactions.entryMonth),
+        ),
+      )
+      .leftJoin(
+        incomes,
+        and(
+          eq(incomes.userId, bankTransactions.userId),
+          eq(incomes.id, bankTransactions.entryId),
+          eq(incomes.month, bankTransactions.entryMonth),
+        ),
+      )
+      .leftJoin(
+        installments,
+        and(
+          eq(installments.userId, bankTransactions.userId),
+          eq(installments.id, bankTransactions.entryId),
+          eq(bankTransactions.outcome, 'plan'),
+        ),
+      )
+      .where(
+        and(
+          eq(bankTransactions.userId, this.userId),
+          eq(bankAccounts.itemId, itemId),
+          gte(bankTransactions.date, from),
+          lte(bankTransactions.date, to),
+        ),
+      )
+      .orderBy(desc(bankTransactions.date), asc(bankTransactions.description));
+
+    const tiedByHand = new Map<string, string[]>();
+    for (const link of await this.links()) {
+      const list = tiedByHand.get(link.transactionId) ?? [];
+      list.push(link.description);
+      tiedByHand.set(link.transactionId, list);
+    }
+    const known = namesByDocument(await this.counterparts());
+
+    return {
+      month,
+      transactions: rows.map(({ transaction: t, accountName, accountKind, billDueDate, ...entry }) => {
+        const description = hideDocuments(t.description);
+        const name = counterpartName(t, known);
+        const document = t.type === 'CREDIT' ? t.payerDocument : t.receiverDocument;
+        const hand = tiedByHand.get(t.transactionId) ?? [];
+        const decided = entry.expenseDescription ?? entry.incomeSource ?? entry.planName;
+        const leftOut = ignoreReason({ ...t, id: t.transactionId, accountKind });
+        return {
+          id: t.transactionId,
+          accountId: t.accountId,
+          accountName,
+          accountKind,
+          date: t.date,
+          amount: t.amount,
+          currency: t.currency,
+          description,
+          bankText: bankTextOf(description, t.descriptionRaw),
+          type: t.type,
+          status: t.status,
+          category: t.category,
+          operationType: t.operationType,
+          paymentMethod: t.paymentMethod,
+          counterpart: name ? hideDocuments(shortName(name, document)) : null,
+          merchant: t.merchantName ? hideDocuments(t.merchantName) : null,
+          installment:
+            (t.totalInstallments ?? 0) > 1
+              ? { number: t.installmentNumber, total: t.totalInstallments!, purchaseDate: t.purchaseDate }
+              : null,
+          billDueDate: billDueDate ?? null,
+          became: {
+            label: becameLabel(t.outcome, hand.length, leftOut ? IGNORE_LABELS[leftOut] : null),
+            entries: [...(decided ? [decided] : []), ...hand],
+          },
+        };
+      }),
+    };
   }
 
   /** The person's own name for a bank; null goes back to the suggestion. */

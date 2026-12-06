@@ -431,7 +431,7 @@ que funciona sem abrir o app (token assinado, igual ao "Realizado" dos lembretes
   só leitura, com a chave da própria pessoa, e serve **só para conferir** o que foi lançado no
   Capital: gastos e recebimentos (as quantidades de ações e cotas são conferidas no Invest +). Nenhum saldo,
   fatura, valor em aberto ou limite do banco aparece, a não ser os saldos das contas que a
-  pessoa marca para a Reserva.
+  pessoa marca para a Reserva e o modo à parte **"Ver tudo do banco"** (abaixo).
   - **Configuração em 4 passos**, uma linha e um botão cada, e o app guarda em que passo a pessoa
     parou:
     1. conectar os bancos em meu.pluggy.ai (o app abre o site);
@@ -460,8 +460,40 @@ que funciona sem abrir o app (token assinado, igual ao "Realizado" dos lembretes
     - no topo, **"Conferir com o Capital"**: "Conferir gastos" e "Conferir recebimentos" (com
       Lançamentos);
     - cada banco com "atualizado há 5 h" e as contas só com o nome e o tipo (conta, poupança,
-      cartão);
+      cartão), e embaixo **"Ver tudo do banco"**;
     - "Buscar novidades" relê a Pluggy (não faz o banco mandar antes), até 6 vezes em 10 min.
+  - **Ver tudo do banco** (`/bancos/dados?banco=<item>`, decisão do dono em 06/12/2026, que muda o
+    "nenhum saldo" de 21/10 **só nesta tela**): tudo o que o banco mandou pela Pluggy, como
+    chegou, à parte da conferência. Só para ver: daqui nada vira lançamento, e a conferência, os
+    avisos e a Início continuam sem saldo nem fatura do banco. Uma linha ("Só para ver. Nada daqui
+    vira lançamento.", com ⓘ), um resumo da **conexão** (situação, quando o banco mandou dados, a
+    próxima atualização, até quando está autorizado, quando foi trazido e quantas transações) e
+    abas só do que o banco tem (`?aba=`):
+    - **Contas**: saldo e quando chegou, tipo, agência/número, o saldo com o que ainda vai cair, o
+      aplicado automaticamente e o cheque especial (contratado e usado);
+    - **Cartões**: o que está em aberto no banco, limite, disponível, fechamento, vencimento,
+      pagamento mínimo, bandeira, nível e "final 1234"; e as **faturas fechadas** (`GET /bills`,
+      a Pluggy só tem as fechadas): vencimento, total, mínimo, pagamentos, encargos e quantas
+      transações o banco pôs em cada uma (4 à vista, "Ver todas");
+    - **Investimentos** ("Invest."): o total, e cada um com tipo, código, taxa ("110% do CDI"),
+      vencimento, cotas, o valor da cota e de que dia, e o que rendeu. Tocar abre uma folha com
+      **todos os campos** que a Pluggy mandou: tipo e subtipo como vieram, código (num fundo,
+      muitas vezes o CNPJ), ISIN, cotas, valor da cota, data do valor, saldo, valor bruto,
+      aplicado, rendimento, resgatado, impostos, taxa, rentabilidade no mês, em 12 meses e anual,
+      emissor e o CNPJ dele, instituição, número, datas de emissão, compra e vencimento, e a
+      situação. Código, ISIN, cotas, valor da cota e a data aparecem sempre, com "Não veio" quando
+      o banco não mandou: é como se vê se um fundo chega com a cota pelo Open Finance (pedido de
+      06/12/2026, para a Reserva decidir de onde vem o valor de cada ativo);
+    - **Transações**: o mês com ‹ › e deslizar (`?mes=`, só os meses que têm transação), filtro
+      por conta ou cartão, e cada uma numa folha: data, conta, situação (pendente / confirmada;
+      no cartão, "Ainda sem fatura fechada"), o texto do banco, de quem / para quem (um nome,
+      primeiro e último), estabelecimento, forma (Pix, boleto…), operação, a categoria da
+      Pluggy, a parcela, a fatura e **o que virou no Capital +** ("Lançado como gasto: 'Mercado'",
+      "Ignorado na conferência", "Nada decidido na conferência"…).
+    - **CPF/CNPJ nunca aparece**: o outro lado é um nome ou nada, e os textos do banco saem com
+      os documentos trocados por "•••" (`hideDocuments`). O CPF do titular (`taxNumber`) e o nome
+      dele (`owner`) nem são guardados. O CNPJ de um fundo ou do emissor de um investimento
+      aparece: a regra vale para pessoas (quem pagou e quem recebeu), não para empresas e fundos.
   - **Avisos na tela:**
     - banco sem dados há mais de 48 h fica **"Parado"**, com "Reconectar no Meu Pluggy", mesmo
       com a Pluggy dizendo que está tudo bem;
@@ -982,7 +1014,7 @@ dela); o servidor não tem chave da Pluggy. Como o módulo nasceu (F0–F6) est�
   - as conexões (`bank_connections`, a única lista dos itens, porque o plano grátis não lista);
   - as contas (`bank_accounts`), com saldo, data do saldo e, nos cartões, limite e vencimento.
     Só o nome e o tipo chegam ao navegador (`listConnections`); os saldos servem à Reserva
-    (`reserve()`), e o limite e o vencimento não são mostrados;
+    (`reserve()`), e o limite e o vencimento só aparecem em "Ver tudo do banco" (`bankData`);
   - os investimentos (`bank_investments`), lidos junto, sem impedir a leitura do resto se
     falharem, com o código (ticker), o ISIN e a quantidade que a corretora manda;
   - a marca `feeds_reserve` de contas e investimentos. `writeReserve` grava a soma do que está
@@ -1062,6 +1094,17 @@ dela); o servidor não tem chave da Pluggy. Como o módulo nasceu (F0–F6) est�
   precisa ser https (no desenvolvimento, o endereço publicado; depois, volte à aba do localhost).
 - "Apagar todos os dados" leva o Open Finance junto e tira os itens da Pluggy.
 - A chave e as conexões ficam fora do backup: sem a chave, não há o que restaurar.
+- **Ver tudo do banco** (`lib/banks/data.ts`, puro; migração `0038`): cada leitura guarda também
+  o resto do que a Pluggy manda de contas e cartões (`bank_accounts.details`: número, cheque
+  especial, bandeira, nível, fechamento, mínimo…) e de investimentos (`bank_investments.details`:
+  todos os campos da Pluggy: valor da cota e a data dele, valor bruto, impostos, taxas e
+  rentabilidades, emissor e CNPJ, instituição, datas) e as faturas fechadas dos cartões (`bank_bills`,
+  pelo id da Pluggy; uma que some da Pluggy fica, é histórico). As faturas são uma chamada por
+  cartão, só quando o banco mandou dados novos (uma vez por dia) e depois das transações; se
+  falharem, o resto da leitura segue (como os investimentos). `bankData(itemId)` e
+  `bankDataTransactions(itemId, month)` montam a tela, por `GET /api/v1/banks/connections/{item}/data`
+  e `…/transactions?month=` (Restrito; banco de outra pessoa responde 404). Só essa tela recebe
+  saldo, limite e fatura do banco; há teste de que nenhum CPF/CNPJ sai nas respostas.
 
 **Como a pessoa conecta:** os bancos se conectam **uma vez** em meu.pluggy.ai (a autorização é no
 app do banco). O dashboard.pluggy.ai só cria a chave: uma aplicação com o conector MeuPluggy

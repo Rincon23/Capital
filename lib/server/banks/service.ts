@@ -3,7 +3,9 @@ import { accountDisplayName, accountKind, MEU_PLUGGY_LIMIT, suggestBankName } fr
 import { addDays, zonedMoment } from '@/lib/reminders/time';
 import { appBaseUrl } from '../appUrl';
 import { HttpError } from '../httpError';
+import type { BankAccountDetails, BankInvestmentDetails } from '@/lib/banks/data';
 import {
+  allBills,
   authorizeUrlOf,
   MEU_PLUGGY_CONNECTOR_ID,
   PluggyClient,
@@ -12,6 +14,7 @@ import {
   pluggyErrorOf,
   type FetchLike,
   type PluggyAccount,
+  type PluggyBill,
   type PluggyInvestment,
   type PluggyItem,
   type PluggyTransaction,
@@ -19,6 +22,7 @@ import {
 import type {
   ConnectionUpdate,
   PostgresBanksRepository,
+  StoredBill,
   StoredTransaction,
   SyncedConnection,
 } from './repository';
@@ -208,6 +212,123 @@ function dayOf(value: string | null | undefined): string | null {
   return date ? zonedMoment(date).date : null;
 }
 
+const textOrNull = (value: unknown) => (typeof value === 'string' && value.trim() ? value.trim() : null);
+const booleanOrNull = (value: unknown) => (typeof value === 'boolean' ? value : null);
+
+/** What "Ver tudo do banco" shows of an account besides its balance (never the owner's CPF). */
+export function accountDetails(account: PluggyAccount): BankAccountDetails {
+  const bank = account.bankData;
+  const credit = account.creditData;
+  const details: BankAccountDetails = {
+    number: textOrNull(account.number),
+    transferNumber: textOrNull(bank?.transferNumber),
+    marketingName: textOrNull(account.marketingName),
+    closingBalance: numberOrNull(bank?.closingBalance),
+    automaticallyInvestedBalance: numberOrNull(bank?.automaticallyInvestedBalance),
+    overdraftContractedLimit: numberOrNull(bank?.overdraftContractedLimit),
+    overdraftUsedLimit: numberOrNull(bank?.overdraftUsedLimit),
+    brand: textOrNull(credit?.brand),
+    level: textOrNull(credit?.level),
+    closeDate: dayOf(credit?.balanceCloseDate),
+    minimumPayment: numberOrNull(credit?.minimumPayment),
+    isLimitFlexible: booleanOrNull(credit?.isLimitFlexible),
+    cardStatus: textOrNull(credit?.status),
+    holderType: textOrNull(credit?.holderType),
+  };
+  // Only what the bank said: an empty field is left out.
+  return Object.fromEntries(Object.entries(details).filter(([, value]) => value !== null)) as BankAccountDetails;
+}
+
+/**
+ * What "Ver tudo do banco" shows of an investment besides name, code, quantity and balance: every
+ * field Pluggy sends. A CNPJ here is a company's or a fund's (the issuer), so it is kept.
+ */
+export function investmentDetails(investment: PluggyInvestment): BankInvestmentDetails {
+  const details: BankInvestmentDetails = {
+    number: textOrNull(investment.number),
+    value: numberOrNull(investment.value),
+    amountOriginal: numberOrNull(investment.amountOriginal),
+    amountProfit: numberOrNull(investment.amountProfit),
+    amountWithdrawal: numberOrNull(investment.amountWithdrawal),
+    taxes: numberOrNull(investment.taxes),
+    rate: numberOrNull(investment.rate),
+    rateType: textOrNull(investment.rateType),
+    fixedAnnualRate: numberOrNull(investment.fixedAnnualRate),
+    annualRate: numberOrNull(investment.annualRate),
+    lastMonthRate: numberOrNull(investment.lastMonthRate),
+    lastTwelveMonthsRate: numberOrNull(investment.lastTwelveMonthsRate),
+    issuer: textOrNull(investment.issuer),
+    issuerDocument: textOrNull(investment.issuerCNPJ),
+    issueDate: dayOf(investment.issueDate),
+    purchaseDate: dayOf(investment.purchaseDate),
+    dueDate: dayOf(investment.dueDate),
+    status: textOrNull(investment.status),
+    date: dayOf(investment.date),
+    amount: numberOrNull(investment.amount),
+    taxes2: numberOrNull(investment.taxes2),
+    currency: textOrNull(investment.currencyCode),
+    institution: textOrNull(investment.institution?.name),
+  };
+  return Object.fromEntries(Object.entries(details).filter(([, value]) => value !== null)) as BankInvestmentDetails;
+}
+
+/** A closed bill as the Capital keeps it (null without a due date: it can't be placed). */
+export function billRow(bill: PluggyBill, accountId: string): StoredBill | null {
+  const dueDate = dayOf(bill.dueDate);
+  if (!bill.id || !dueDate) return null;
+  return {
+    billId: bill.id,
+    accountId,
+    dueDate,
+    totalAmount: numberOrNull(bill.totalAmount),
+    minimumPayment: numberOrNull(bill.minimumPaymentAmount),
+    currency: textOrNull(bill.totalAmountCurrencyCode),
+    details: {
+      closingDate: dayOf(bill.billClosingDate),
+      allowsInstallments: booleanOrNull(bill.allowsInstallments),
+      charges: (bill.financeCharges ?? []).flatMap((charge) => {
+        const amount = numberOrNull(charge.amount);
+        return amount === null ? [] : [{ type: textOrNull(charge.type) ?? 'Encargo', amount }];
+      }),
+      payments: (bill.payments ?? []).flatMap((payment) => {
+        const amount = numberOrNull(payment.amount);
+        return amount === null
+          ? []
+          : [
+              {
+                date: dayOf(payment.paymentDate),
+                amount,
+                valueType: textOrNull(payment.valueType),
+                mode: textOrNull(payment.paymentMode),
+              },
+            ];
+      }),
+    },
+  };
+}
+
+/**
+ * Reads the closed bills of an item's cards, for "Ver tudo do banco". Best effort, like the
+ * investments: a card whose bills fail to come never stops the rest of the read.
+ */
+async function readBills(repo: PostgresBanksRepository, client: PluggyClient, accounts: PluggyAccount[]): Promise<void> {
+  for (const account of accounts) {
+    if (accountKind(account.subtype) !== 'card') continue;
+    try {
+      const bills = await allBills(client, account.id);
+      await repo.replaceBills(
+        account.id,
+        bills.flatMap((bill) => billRow(bill, account.id) ?? []),
+      );
+    } catch (err) {
+      console.warn(
+        `[bancos] faturas do cartão ${account.id.slice(0, 8)} não vieram:`,
+        err instanceof Error ? err.message : err,
+      );
+    }
+  }
+}
+
 /**
  * Reads an item's accounts into the database, with their balance as of `balanceAt`; answers the
  * accounts Pluggy sent and the name the Capital suggests for the bank (null when none came).
@@ -240,6 +361,7 @@ async function readAccounts(
       creditLimit: numberOrNull(account.creditData?.creditLimit),
       availableCredit: numberOrNull(account.creditData?.availableCreditLimit),
       dueDate: dayOf(account.creditData?.balanceDueDate),
+      details: accountDetails(account),
     })),
   );
   return { accounts: results, suggestedName: results.length > 0 ? suggestBankName(names) : null };
@@ -271,6 +393,7 @@ async function readInvestments(
         quantity: numberOrNull(investment.quantity),
         balance: numberOrNull(investment.balance),
         balanceAt,
+        details: investmentDetails(investment),
       })),
     );
   } catch (err) {
@@ -329,9 +452,10 @@ async function readItem(
     // The transactions come with the next sync (the job, or "Buscar novidades"): a year of them
     // takes a while, and the screen is waiting. The investments are one call: they come now, so
     // "Conferir investimentos" works as soon as the bank arrives.
-    const { suggestedName } = await readAccounts(repo, client, item.id, lastUpdatedAt);
+    const { accounts, suggestedName } = await readAccounts(repo, client, item.id, lastUpdatedAt);
     if (suggestedName) update.suggestedName = suggestedName;
     await readInvestments(repo, client, item.id, lastUpdatedAt);
+    await readBills(repo, client, accounts);
   }
   await repo.updateConnection(item.id, update);
   return status;
@@ -470,6 +594,9 @@ export async function syncConnection(
     const transactions = await client.allTransactions(account.id, from, today);
     added.push(...(await repo.upsertTransactions(transactions.map((t) => transactionRow(t, account.id)))));
   }
+  // After the transactions, which matter more; only when the bank sent something new (once a
+  // day), like the rest: the hourly "anything new?" stays one call per bank.
+  await readBills(repo, client, accounts);
   // Only once everything is in: a read that broke halfway is done again next time.
   update.syncedUpdateAt = lastUpdatedAt;
   await repo.updateConnection(connection.itemId, update);

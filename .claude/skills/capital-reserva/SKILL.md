@@ -59,7 +59,8 @@ meses da meta e o ativo das cotas.
   cotas para "fora das partes" e lança um **estorno** (valor negativo, "AUPO11 (retirada)") na
   categoria. Nenhuma parte entrega mais cotas do que tem. Tudo numa transação só.
 - Palavras: **"Partes da reserva"**, "+ Nova parte", "Nova/Editar parte da reserva", "Excluir parte
-  da reserva", **"fora das partes"**, **"Guardar / Retirar"** — nunca "baldes", "categorias da
+  da reserva", **"fora das partes"**, **"Separar / Retirar"** (decidido em 2026-12-06; até a mudança
+  entrar, a tela ainda diz "Guardar / Retirar") — nunca "baldes", "categorias da
   reserva", "reserva livre", "sem categoria" nem "remanejar". No código continua `InvestmentBucket`,
   `investment_buckets`, `bucketId`, âncora `reserva-categorias`.
 - Ninguém tem banco pré-marcado como reserva: na Reserva pelos bancos nada vem marcado.
@@ -71,3 +72,13 @@ meses da meta e o ativo das cotas.
 - Recompor a reserva é Imprevisto, nunca Investimentos (setembro/2026).
 - 2026-11-20: "Partes da reserva" e "fora das partes"; a aba Investida **fica no Capital +** (não
   vai para o Invest +), com AUPO11 como padrão.
+- 2026-12-06 (proposta "onde está a reserva + vários investimentos", ainda **não implementada**):
+  - A Investida passa a ter **vários investimentos** (ex.: AUPO11 e um fundo aberto sem código na
+    B3). **Cada parte da reserva fica num investimento só**, como hoje, e o botão **"Separar /
+    Retirar"** (era "Guardar / Retirar") continua dentro da aba Investida.
+  - **O fundo aparece igual ao AUPO11**: cotas × valor da cota, com "R$ X por cota · data · fonte"
+    e "Atualizar". A cota vem da **CVM pelo CNPJ** (Informe Diário, grátis, sem token, 1–2 dias
+    úteis de atraso) ou do banco; as cotas, digitadas ou do banco.
+  - A cota da CVM entra no **serviço de cotações do Invest +** (outro repositório).
+  - A "Reserva em conta" sai da engrenagem e vira a lista **"Onde está a sua reserva"** na aba
+    Emergência (itens com nome, digitados ou do banco); a engrenagem fica com custos e meses.

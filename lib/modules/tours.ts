@@ -265,7 +265,7 @@ export const MODULE_TOURS: Record<ModuleKey, TourStepDefinition[]> = {
       route: () => '/bancos',
       anchor: 'bancos-conexoes',
       title: 'Seus bancos',
-      description: 'Traga seus bancos e confira o mês aqui.',
+      description: 'Traga seus bancos, confira o mês e veja tudo de cada um.',
       side: 'bottom',
     },
     {

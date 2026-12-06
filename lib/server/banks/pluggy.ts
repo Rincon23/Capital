@@ -34,13 +34,28 @@ export interface PluggyAccount {
   subtype?: string | null;
   name?: string | null;
   marketingName?: string | null;
+  /** The account's number; on a card, its last 4 digits. */
+  number?: string | null;
   balance?: number | null;
   currencyCode?: string | null;
-  bankData?: { transferNumber?: string | null } | null;
+  bankData?: {
+    transferNumber?: string | null;
+    closingBalance?: number | null;
+    automaticallyInvestedBalance?: number | null;
+    overdraftContractedLimit?: number | null;
+    overdraftUsedLimit?: number | null;
+  } | null;
   creditData?: {
     creditLimit?: number | null;
     availableCreditLimit?: number | null;
     balanceDueDate?: string | null;
+    balanceCloseDate?: string | null;
+    minimumPayment?: number | null;
+    brand?: string | null;
+    level?: string | null;
+    isLimitFlexible?: boolean | null;
+    status?: string | null;
+    holderType?: string | null;
   } | null;
 }
 
@@ -57,6 +72,51 @@ export interface PluggyInvestment {
   quantity?: number | null;
   /** The value today (what a reserve counts). */
   balance?: number | null;
+  number?: string | null;
+  /** The price of one share or quota. */
+  value?: number | null;
+  amountOriginal?: number | null;
+  amountProfit?: number | null;
+  amountWithdrawal?: number | null;
+  taxes?: number | null;
+  rate?: number | null;
+  rateType?: string | null;
+  fixedAnnualRate?: number | null;
+  annualRate?: number | null;
+  lastMonthRate?: number | null;
+  lastTwelveMonthsRate?: number | null;
+  issuer?: string | null;
+  issueDate?: string | null;
+  purchaseDate?: string | null;
+  dueDate?: string | null;
+  status?: string | null;
+  /** When the balance and the quota's value are from. */
+  date?: string | null;
+  /** The gross value (before taxes); `balance` is the net one. */
+  amount?: number | null;
+  taxes2?: number | null;
+  currencyCode?: string | null;
+  /** The CNPJ of who issued it (a bank, a company): never a person's. */
+  issuerCNPJ?: string | null;
+  institution?: { name?: string | null } | null;
+}
+
+/** A closed bill of a card (GET /bills?accountId=: Pluggy only has the closed ones). */
+export interface PluggyBill {
+  id: string;
+  dueDate?: string | null;
+  billClosingDate?: string | null;
+  totalAmount?: number | null;
+  totalAmountCurrencyCode?: string | null;
+  minimumPaymentAmount?: number | null;
+  allowsInstallments?: boolean | null;
+  financeCharges?: { type?: string | null; amount?: number | null }[] | null;
+  payments?: {
+    paymentDate?: string | null;
+    amount?: number | null;
+    valueType?: string | null;
+    paymentMode?: string | null;
+  }[] | null;
 }
 
 interface PluggyParty {
@@ -220,6 +280,19 @@ export class PluggyClient {
     }
     return all;
   }
+}
+
+/** Every closed bill of one card (GET /bills pages by page/totalPages, 500 a page). */
+export async function allBills(client: PluggyClient, accountId: string, maxPages = 5): Promise<PluggyBill[]> {
+  const all: PluggyBill[] = [];
+  for (let page = 1; page <= maxPages; page++) {
+    const body: { results?: PluggyBill[]; totalPages?: unknown } = await client.get(
+      `/bills?${new URLSearchParams({ accountId, page: String(page) })}`,
+    );
+    all.push(...(body.results ?? []));
+    if (typeof body.totalPages !== 'number' || page >= body.totalPages) break;
+  }
+  return all;
 }
 
 /**
