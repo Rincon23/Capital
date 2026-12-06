@@ -35,9 +35,9 @@ import { usePathname } from 'next/navigation';
 import {
   ArrowLeftRight,
   Check,
-  ChevronUp,
   CircleHelp,
   LayoutGrid,
+  Menu,
   Pencil,
   Plus,
   RotateCcw,
@@ -64,9 +64,8 @@ import {
 } from '@/lib/modules';
 import { fetchHomeTemplate } from '@/lib/storage/homeTemplate';
 import { getSessionHomePage, setSessionHomePage } from '@/lib/storage/preferences';
-import { AppDrawer, drawerCommits, type AppDrawerHandle } from '@/components/layout/AppDrawer';
+import { AppDrawer, useMenuUnread, type AppDrawerHandle } from '@/components/layout/AppDrawer';
 import { IN_MS } from '@/components/layout/swipePhysics';
-import { useVerticalDrag } from '@/components/layout/useVerticalDrag';
 import { subscribeHomeReveal } from '@/components/modules/tour/homeReveal';
 import { useTour } from '@/components/modules/tour/TourProvider';
 import { GreetingHeader } from '@/components/month/GreetingHeader';
@@ -88,8 +87,6 @@ import { Card, HomeCards, HomeCardsData, RESIZABLE_HOME_CARDS, effectiveSize } f
 import { HOME_FOOTER_HEIGHT } from './homeLayout';
 import { TRAY_BAR_HEIGHT, TRAY_ID, WidgetTray, widgetOfTrayDrag } from './WidgetTray';
 
-/** Saved once the app drawer was opened: from then on the up-arrow stops hopping. */
-const APPS_HINT = 'hint:apps';
 /** The one-time "deslize" hint of an Início with more than one tela. */
 const AREAS_HINT = 'hint:swipe-areas';
 
@@ -136,14 +133,14 @@ function pageAfterCleanup(pages: HomePages, index: number): number {
 
 /**
  * The Início as the home screen of a phone: telas of widgets side by side (swipe between them; the
- * squares above "Apps" say how many there are and which one is open), an up-arrow at the bottom
- * that brings up the app drawer (what used to be the "Mais" tab), and the floating buttons of the
- * month right above it.
+ * squares at the bottom say how many there are and which one is open), the ☰ at the top right
+ * that opens the menu with every app (what used to be the "Mais" tab, then the drawer under an
+ * up-arrow), and the floating buttons of the month right above the squares.
  *
  * Edit mode (the pencil, or a long press on empty space) works like a phone's: the telas shrink so
  * the neighbours show; a widget is held and then dragged — to another place, to the edge to go to
  * the tela next door (past the last one, a new tela), or onto the widget tray to leave the Início;
- * the tray, where the up-arrow was, puts widgets back; and every change is saved straight away
+ * the tray at the bottom puts widgets back; and every change is saved straight away
  * (on screen first, undone with an error message if the save fails).
  */
 export function HomeScreen({ settings, openApps }: { settings: BudgetSettings; openApps: boolean }) {
@@ -168,7 +165,7 @@ export function HomeScreen({ settings, openApps }: { settings: BudgetSettings; o
 
   const desk = useRef<HomeDeskHandle>(null);
   const drawer = useRef<AppDrawerHandle>(null);
-  const appsButton = useRef<HTMLButtonElement>(null);
+  const menuButton = useRef<HTMLButtonElement>(null);
   const trayBar = useRef<HTMLButtonElement>(null);
 
   // Every widget the modules that are on can show — on an tela or in the tray. One `HomeCardsData`
@@ -196,7 +193,6 @@ export function HomeScreen({ settings, openApps }: { settings: BudgetSettings; o
   useEffect(() => {
     if (shown !== firstPage.current) dismissAreasHint();
   }, [shown, dismissAreasHint]);
-  const appsLearned = settings.dismissedNotices?.includes(APPS_HINT) ?? false;
 
   const hidden = hiddenHomeCards({
     modules: settings.modules,
@@ -630,17 +626,7 @@ export function HomeScreen({ settings, openApps }: { settings: BudgetSettings; o
     [],
   );
 
-  /** The drawer was found: the up-arrow can stop hopping, for good. */
-  const learnApps = useCallback(() => {
-    const current = settingsRef.current;
-    if (current.dismissedNotices?.includes(APPS_HINT)) return;
-    void saveSettings({
-      ...current,
-      dismissedNotices: [...(current.dismissedNotices ?? []), APPS_HINT],
-    }).catch(() => {});
-  }, [saveSettings]);
-
-  // An old link to /mais: the drawer comes up straight away, and the address loses the "?apps".
+  // An old link to /mais: the menu opens straight away, and the address loses the "?apps".
   useEffect(() => {
     if (!openApps) return;
     window.history.replaceState(null, '', pathname);
@@ -759,6 +745,8 @@ export function HomeScreen({ settings, openApps }: { settings: BudgetSettings; o
                 </button>
               )}
               <NotificationBell />
+              {/* Out of the way while the Início is being organized, like a phone's own menus. */}
+              {!editing && <MenuButton buttonRef={menuButton} onOpen={() => drawer.current?.open()} />}
             </div>
           </div>
           {!editing && <MissionsBar />}
@@ -811,7 +799,6 @@ export function HomeScreen({ settings, openApps }: { settings: BudgetSettings; o
             }}
           >
             <PageDots pages={pages.length} current={shown} withNewPage={canAddPage} onSelect={setCurrent} />
-            {!editing && <AppsHandle drawer={drawer} buttonRef={appsButton} hop={!appsLearned} />}
           </div>
 
           {editing && (
@@ -847,8 +834,7 @@ export function HomeScreen({ settings, openApps }: { settings: BudgetSettings; o
       <AppDrawer
         ref={drawer}
         month={month}
-        onOpened={learnApps}
-        onClosed={() => appsButton.current?.focus({ preventScroll: true })}
+        onClosed={() => menuButton.current?.focus({ preventScroll: true })}
       />
 
       {moving && (
@@ -1008,7 +994,7 @@ function MoveOptions({
 }
 
 /**
- * The little squares right above "Apps", always there — even with one tela: how many telas the
+ * The little squares at the bottom, always there — even with one tela: how many telas the
  * Início has, which one is open (the less see-through one), and a tap to go to another. They
  * float over the bottom of the áreas, see-through and with nothing behind them, like a phone's.
  */
@@ -1062,54 +1048,40 @@ function PageDots({
 }
 
 /**
- * The up-arrow, with "Apps" under it: a tap (or Enter) opens the app drawer, and a drag up from
- * anywhere on its strip brings the drawer up with the finger — it opens past a quarter of the
- * screen or on a flick. Until the drawer has been opened once (`hop`), it hops a few times each
- * time the Início shows, so a new person sees there is something there.
+ * The ☰ at the top right: opens the menu with every app. Carries the count of what is unread
+ * inside it (the same counts the menu shows on Lembretes, Contas do mês and Administração), so
+ * those are seen without opening it.
  */
-function AppsHandle({
-  drawer,
+function MenuButton({
   buttonRef,
-  hop,
+  onOpen,
 }: {
-  drawer: RefObject<AppDrawerHandle | null>;
   buttonRef: RefObject<HTMLButtonElement | null>;
-  hop: boolean;
+  onOpen: () => void;
 }) {
-  const strip = useRef<HTMLDivElement>(null);
-  const { wasDragged } = useVerticalDrag(strip, {
-    direction: 'up',
-    onMove: (distance) => {
-      const height = drawer.current?.height() ?? window.innerHeight;
-      drawer.current?.follow(Math.max(0, height - distance));
-    },
-    onEnd: (distance, speed) => {
-      const height = drawer.current?.height() ?? window.innerHeight;
-      drawer.current?.settle(drawerCommits(distance, height, speed));
-    },
-  });
-
+  const unread = useMenuUnread();
   return (
-    <div ref={strip} className="flex min-h-0 flex-1 items-center justify-center">
-      <button
-        ref={buttonRef}
-        type="button"
-        onClick={() => {
-          if (!wasDragged()) drawer.current?.open();
-        }}
-        aria-label="Abrir todos os apps"
-        aria-haspopup="dialog"
-        title="Todos os apps"
-        className="text-muted hover:text-foreground flex h-12 w-24 items-center justify-center rounded-full transition-colors"
-      >
-        <span className={`flex flex-col items-center ${hop ? 'motion-safe:animate-apps-hop' : ''}`}>
-          <ChevronUp aria-hidden className="h-6 w-6" />
-          <span aria-hidden className="text-[11px] leading-none font-semibold">
-            Apps
-          </span>
+    <button
+      ref={buttonRef}
+      type="button"
+      onClick={onOpen}
+      aria-label={
+        unread > 0 ? `Abrir menu, ${unread} ${unread === 1 ? 'não lida' : 'não lidas'}` : 'Abrir menu'
+      }
+      aria-haspopup="dialog"
+      title="Menu"
+      className="text-muted hover:text-foreground hover:bg-card relative flex h-11 w-11 shrink-0 items-center justify-center rounded-full transition-colors"
+    >
+      <Menu aria-hidden className="h-6 w-6" />
+      {unread > 0 && (
+        <span
+          aria-hidden
+          className="bg-danger ring-background absolute top-0.5 right-0.5 flex h-[18px] min-w-[18px] items-center justify-center rounded-full px-1 text-[10px] leading-none font-bold text-white ring-2"
+        >
+          {unread > 9 ? '9+' : unread}
         </span>
-      </button>
-    </div>
+      )}
+    </button>
   );
 }
 

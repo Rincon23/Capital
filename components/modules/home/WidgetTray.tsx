@@ -7,7 +7,7 @@ import type { HomeWidgetKey } from '@/lib/budget';
 import { widgetDescription, widgetName } from '@/lib/modules';
 import { drawerCommits } from '@/components/layout/AppDrawer';
 import { BACK_MS, EASE } from '@/components/layout/swipePhysics';
-import { useVerticalDrag } from '@/components/layout/useVerticalDrag';
+import { useDirectionalDrag } from '@/components/layout/useDirectionalDrag';
 import { IconTile } from '@/components/ui/IconTile';
 import { widgetVisual } from '../visuals';
 import { effectiveSize } from './HomeCards';
@@ -27,8 +27,8 @@ const restTransform = (open: boolean) =>
 const REST_TRANSITION = `transform ${BACK_MS}ms ${EASE}`;
 
 /**
- * The widget tray of edit mode, at the bottom of the Início where the up-arrow was. Closed, it is
- * a bar saying how many widgets wait in it; a tap or a drag up opens it to half the screen.
+ * The widget tray of edit mode, at the bottom of the Início (under the squares of the telas).
+ * Closed, it is a bar saying how many widgets wait in it; a tap or a drag up opens it to half the screen.
  *
  * It lists the widgets that are on no tela (the ones taken off) — a tap puts one at the end of
  * the tela on screen, a hold-and-drag drops it exactly where it goes. A restricted module's widgets
@@ -71,7 +71,7 @@ export function WidgetTray({
   const bar = useRef<HTMLButtonElement>(null);
 
   const travel = () => (panel.current?.offsetHeight ?? 0) - (bar.current?.offsetHeight ?? 0);
-  const { wasDragged } = useVerticalDrag(bar, {
+  const { wasDragged } = useDirectionalDrag(bar, {
     direction: open ? 'down' : 'up',
     onMove: (distance) => {
       const el = panel.current;

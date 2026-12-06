@@ -64,7 +64,7 @@ marcada em `job_runs`): todas as contas, menos a do dono e a modelo, receberam a
 com todos os widgets (e Missões no topo). Daí em diante cada um muda e tira o que quiser.
 
 A ficha de cada módulo (nome, explicação, grupo, dependências, tela e card do Início) fica escrita
-uma vez em `lib/modules/catalog.ts`. A bandeja de apps e a Início leem dela. Os ícones e os cards
+uma vez em `lib/modules/catalog.ts`. O menu (☰) e a Início leem dela. Os ícones e os cards
 ficam em `components/modules`.
 
 **Dependências.** Alguns módulos são construídos em cima de outro, o que só importa para os
@@ -84,7 +84,7 @@ módulo. A escolha fica no banco (`module_access`, uma linha por módulo que o d
 sem linha segue o padrão do catálogo (`vipByDefault`), que é **Open Finance**. As contas com acesso ficam em `vip_users` (o dono e a conta modelo sempre têm). No código e
 no banco o acesso ainda se chama "vip"; na tela, é "Restrito" e "Acesso aos restritos".
 
-- **Quem não tem acesso não fica sabendo que o módulo existe.** Ele some da bandeja de apps (e o
+- **Quem não tem acesso não fica sabendo que o módulo existe.** Ele some do menu ☰ (e o
   grupo que fica vazio some junto), da bandeja de widgets, da política de privacidade
   (`/privacidade`, que lê quem está vendo); o
   endereço do módulo mostra só "Página não encontrada" (`ModuleGate`). Um módulo que depende de um
@@ -632,21 +632,23 @@ Não há rodapé: a **Início** (`/mes/[mês]`) faz o papel da tela inicial de u
   (vale em todos os aparelhos; conta nova começa com a Início da conta modelo). Deslizar para o
   lado troca de área com a física de antes (a tela acompanha o dedo, cede na primeira e na última,
   troca com 30% da largura ou um peteleco, `components/layout/swipePhysics.ts`); funciona com mouse
-  e com as setas, e os quadradinhos logo acima de "Apps" (sempre, mesmo com uma área só) dizem
+  e com as setas, e os quadradinhos embaixo (sempre, mesmo com uma área só) dizem
   quantas áreas há e em qual você está. Cada área rola sozinha e guarda a
   própria posição; a área aberta fica guardada na sessão. Um módulo novo no catálogo traz o widget
   dele para o fim da última área; um widget extra (o Calendário dos Lembretes) entra logo depois do card do
   seu módulo, e Missões entra no topo da primeira área. Um Início salvo antes das áreas
   (`home_order`) vira a área 1.
-- **Bandeja de apps** (`components/layout/AppDrawer.tsx`): a setinha embaixo da Início (toque, Enter
-  ou arrastar para cima) abre o que era o Mais: a conta, **todo** módulo com tela, agrupado
-  (com o selo de lembretes não lidos no ícone), Privacidade, Configurações e, para o dono,
-  Administração. Em grade ou lista. Fecha com o botão voltar do celular, Esc, o "⌄" ou arrastando
-  para baixo. Links antigos para `/mais` abrem a Início com ela aberta; `/rodape` leva à Início.
-- **Gestos que se mostram** (dicas de uma vez só, nunca um tour): a setinha tem o rótulo "Apps" e,
-  até a bandeja ser aberta uma vez, dá uns pulinhos discretos quando a Início aparece
-  (`hint:apps`). Com mais de uma área, a primeira vez mostra "Deslize para o lado para ver a outra
-  tela" (`hint:swipe-areas`); nas telas com mês (Lançamentos, Categorias e a fatura do Cartão),
+- **Menu ☰** (`components/layout/AppDrawer.tsx`): o botão de hambúrguer no canto de cima, à
+  direita da Início (depois do sino), abre o que era o Mais (e depois a bandeja da setinha "Apps"):
+  a conta, **todo** módulo com tela, agrupado (com o número de não lidos no ícone de Lembretes e
+  Contas do mês, e no de Administração para o dono), Privacidade, Configurações e, para o dono,
+  Administração. É um painel que entra pela direita sobre o fundo desfocado, em grade ou lista.
+  Fecha com o botão voltar do celular, Esc, o "×", tocando fora dele ou empurrando-o para a
+  direita (ele acompanha o dedo). O próprio ☰ mostra, num selo vermelho, a soma desses não lidos.
+  No modo de edição o ☰ some. Links antigos para `/mais` abrem a Início com o menu aberto;
+  `/rodape` leva à Início.
+- **Gestos que se mostram** (dicas de uma vez só, nunca um tour): com mais de uma área, a primeira
+  vez mostra "Deslize para o lado para ver a outra tela" (`hint:swipe-areas`); nas telas com mês (Lançamentos, Categorias e a fatura do Cartão),
   "Deslize para trocar o mês" aparece embaixo do mês (`hint:swipe-month`, uma vez para todas). Cada
   dica (`useOneTimeHint`) fica salva nos avisos vistos assim que aparece, some sozinha em 6 segundos
   ou quando a pessoa faz o gesto, e as setas ‹ › continuam. Os avisos vistos só crescem: o
@@ -661,7 +663,7 @@ Não há rodapé: a **Início** (`/mes/[mês]`) faz o papel da tela inicial de u
   de widgets** embaixo traz de volta os tirados, com um toque ou arrastando até o lugar. Excluir uma área leva os widgets dela para a área do
   lado; áreas vazias somem ao sair. "Voltar ao padrão" põe a Início da conta modelo
   (`GET /api/v1/settings/home`). Tudo salva na hora; o botão voltar do celular fecha a bandeja e depois
-  sai do modo de edição. O seletor de mês fica no topo de todas as áreas.
+  sai do modo de edição. A Início não tem seletor de mês: mostra sempre o mês de hoje.
 - **Widgets** (`components/modules/home`): tocar num widget abre a tela do módulo. Cada um carrega
   os próprios dados, mostra esqueleto enquanto carrega e, se falhar, não derruba os outros; a
   carteira e os lembretes são lidos uma vez para todas as áreas.
@@ -677,7 +679,7 @@ Não há rodapé: a **Início** (`/mes/[mês]`) faz o papel da tela inicial de u
   escurece a tela, destaca uma parte por vez e explica para que serve. Fica no topo da tela do
   módulo; nos módulos sem tela, no card do Cartão no Início e na aba Reembolso de Lançamentos. Os passos ficam em `lib/modules/tours.ts` (um `Record` por módulo, então módulo sem
   tour não compila), **no máximo 4 por módulo, cada um com uma linha** (um teste confere) e apontam só para a tela do módulo (ou para o widget dele, e a Início troca
-  para a área em que ele está), nunca para a setinha ou as bandejas. Todo tour termina no
+  para a área em que ele está), nunca para o menu ☰ ou as bandejas. Todo tour termina no
   próprio botão de ajuda. O motor (`components/modules/tour/TourProvider.tsx`) navega entre as
   telas, espera cada elemento aparecer, abre e fecha o formulário de gasto quando
   o passo pede e volta para onde começou. Um teste confere que toda âncora de tour existe nas telas e
@@ -689,7 +691,7 @@ Não há rodapé: a **Início** (`/mes/[mês]`) faz o papel da tela inicial de u
   até a fatura ser paga e notificações deste aparelho. Contas do mês: aviso no dia do vencimento,
   horário, lembrar de novo até lançar e notificações deste aparelho. Reserva: reserva em conta,
   custos de emergência e o ativo das cotas. **Configurações** fica só com o que é
-  geral: conta, tema, backup, dados locais e apagar tudo (Privacidade fica na bandeja de apps).
+  geral: conta, tema, backup, dados locais e apagar tudo (Privacidade fica no menu ☰).
 - **Primeira visita** (`useModuleIntro`): o tour nunca começa sozinho, só pelo "?". O único módulo
   que pergunta algo sozinho na primeira visita é Categorias, com a configuração das categorias
   (veja abaixo). Fica guardado por conta,
@@ -891,7 +893,7 @@ rede Docker, com o túnel apontando para `http://172.17.0.1:3000`).
 (`lib/server/loadGuard.ts`). Um IP que exagera é bloqueado sozinho por um minuto; se o total passar
 do ponto crítico, ou a placa esquentar demais, o servidor responde "volte em instantes" por um
 tempo em vez de cair. O dono (`OWNER_EMAIL`) recebe um aviso no celular, e tudo aparece em
-**Administração** (na bandeja de apps). Os limites ficam no `.env.local` (veja o `.env.example`).
+**Administração** (no menu ☰). Os limites ficam no `.env.local` (veja o `.env.example`).
 
 ### Instalar no Android
 
@@ -924,7 +926,7 @@ na loja (`node scripts/generate-icons.mjs` regenera os placeholders a partir de 
   /reminders              Regras dos lembretes (vencimentos, quando notificar, textos), puras, no fuso de São Paulo
   /categoryText           Achar uma categoria num texto (a descrição de uma transação do banco), puro
   /notifications          Web Push: tipos, nome dos aparelhos e o lado do navegador (permissão, inscrição)
-  /modules                A ficha de cada módulo, dependências, bandeja de apps e áreas da Início (puras)
+  /modules                A ficha de cada módulo, dependências, menu ☰ e áreas da Início (puras)
   /storage                Contrato BudgetRepository e o repositório do navegador (HTTP)
   /server                 Só no servidor: banco (Drizzle), repositório Postgres, auth, e-mail, API
   /auth                   Server Actions de autenticação (entrar, criar conta, sair, redefinir senha)
@@ -1250,7 +1252,7 @@ não compila se um módulo novo ficar sem teste) e os do servidor:
 
 Cada rodada fica em `self_test_runs` (as últimas 100). Um teste que **passa a falhar** avisa o
 dono pelo sino e no celular (`notifyOwner`, como os outros alertas do servidor), uma vez só: se
-continuar falhando na hora seguinte, não repete. O ícone de Administração na bandeja de apps
+continuar falhando na hora seguinte, não repete. O ícone de Administração no menu ☰
 mostra os avisos do servidor não lidos. `lib/server/__tests__/selfTest.test.ts` roda todos eles
 num banco em memória: num banco certo nada falha e nada sobra; com uma tabela quebrada o teste do
 módulo falha.
@@ -1333,7 +1335,7 @@ Os demais testes:
   - tirar um banco, desconectar tudo e "Apagar todos os dados";
   - os nomes sugeridos e o "há 5 h".
 - **`lib/modules/__tests__`:** o catálogo, todos os módulos ligados (e o que depende de um
-  restrito sumindo junto), Missões no topo, a bandeja de apps, as áreas da Início
+  restrito sumindo junto), Missões no topo, o menu ☰, as áreas da Início
   (padrão, a ordem antiga, widget novo, repetidos, áreas vazias, mover, pôr, tirar, criar e excluir
   área) e os tours (todo módulo tem tour e botão de ajuda, e toda âncora existe nas telas).
 - **`lib/gamification/__tests__` e `lib/server/__tests__/missions.test.ts`:** as Missões — XP fixo

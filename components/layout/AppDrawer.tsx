@@ -11,7 +11,7 @@ import {
   type Ref,
   type RefObject,
 } from 'react';
-import { ChevronDown, LayoutGrid, List, Server, Settings, ShieldCheck } from 'lucide-react';
+import { LayoutGrid, List, Server, Settings, ShieldCheck, X } from 'lucide-react';
 import type { ModuleKey, Month } from '@/lib/budget';
 import { moduleDefinition, moreItems, navEntry } from '@/lib/modules';
 import type { NotificationCategory } from '@/lib/notifications';
@@ -24,7 +24,7 @@ import { MissionsCard } from '@/components/missions/MissionsCard';
 import { useSettings } from '@/components/providers/SettingsProvider';
 import { popSheetEntry, pushSheetEntry, registerSheet } from '@/components/ui/sheetHistory';
 import { BACK_MS, COMMIT_VELOCITY, EASE, IN_MS, MIN_FLICK_DISTANCE } from './swipePhysics';
-import { useVerticalDrag } from './useVerticalDrag';
+import { useDirectionalDrag } from './useDirectionalDrag';
 
 /** Which app icons carry a count of unread notifications, and which category counts toward it. */
 const MODULE_NOTIFICATION_CATEGORY: Partial<Record<ModuleKey, NotificationCategory>> = {
@@ -32,52 +32,67 @@ const MODULE_NOTIFICATION_CATEGORY: Partial<Record<ModuleKey, NotificationCatego
   recurring: 'recurring',
 };
 
-/** How much of its height the drawer has to travel (up to open, down to close) to go through. */
+/** How much of its width the menu has to travel (pushed right) to close. */
 export const DRAWER_COMMIT_FRACTION = 0.25;
 
-/** Whether a drag of `distance` px at `speed` px/ms opens (or closes) a drawer `height` px tall. */
-export function drawerCommits(distance: number, height: number, speed: number): boolean {
+/** Whether a drag of `distance` px at `speed` px/ms opens (or closes) a panel `size` px long. */
+export function drawerCommits(distance: number, size: number, speed: number): boolean {
   return (
-    distance > height * DRAWER_COMMIT_FRACTION || (speed > COMMIT_VELOCITY && distance > MIN_FLICK_DISTANCE)
+    distance > size * DRAWER_COMMIT_FRACTION || (speed > COMMIT_VELOCITY && distance > MIN_FLICK_DISTANCE)
   );
 }
 
-/** If the page a tapped app opens takes this long to show, the drawer gets out of the way anyway. */
+/** If the page a tapped app opens takes this long to show, the menu gets out of the way anyway. */
 const NAVIGATION_FALLBACK_MS = 1500;
 
+/**
+ * Which notification categories have something unread to show in the menu, as counts on the icons
+ * of the apps (Lembretes, Contas do mês) and on Administração for the server's owner.
+ */
+function useMenuCategories(): Set<NotificationCategory> {
+  const { user } = useAuth();
+  const { settings } = useSettings();
+  const categories = new Set<NotificationCategory>();
+  for (const key of moreItems(settings).flatMap((group) => group.keys)) {
+    const category = MODULE_NOTIFICATION_CATEGORY[key];
+    if (category) categories.add(category);
+  }
+  if (user.owner) categories.add('system');
+  return categories;
+}
+
+/** Everything unread the menu shows on its icons, added up: the count on the ☰ button. */
+export function useMenuUnread(): number {
+  const categories = useMenuCategories();
+  const { snapshot } = useNotifications();
+  return snapshot?.notifications.filter((n) => categories.has(n.category) && !n.readAt).length ?? 0;
+}
+
 export interface AppDrawerHandle {
-  /** Opens it with a slide (a tap on the up-arrow, Enter, an old link to /mais). */
+  /** Opens it with a slide (a tap on the ☰ button, an old link to /mais). */
   open: () => void;
-  /** The finger dragging it up from the up-arrow: `hidden` px of it are still below the screen. */
-  follow: (hidden: number) => void;
-  /** The finger let go: it opens the rest of the way, or slides back down. */
-  settle: (open: boolean) => void;
-  /** How tall it is, to turn a drag into how much of it shows. */
-  height: () => number;
 }
 
 /**
- * The app drawer, which used to be the "Mais" tab: the account, every module (with the unread
- * count of Lembretes on its icon), Privacidade, Configurações and, for the
- * server's owner, Administração. It covers the whole Início over a blurred backdrop, like a
- * phone's app drawer, and comes up from the up-arrow following the finger.
+ * The menu (the ☰ at the top right of the Início), which used to be the "Mais" tab and then the
+ * app drawer under the up-arrow: the account, every module (with the unread count of Lembretes on
+ * its icon), Privacidade, Configurações and, for the server's owner, Administração. A panel that
+ * comes in from the right over a blurred backdrop, like the side menu of a phone app.
  *
  * Open, it is a dialog: it keeps the focus inside, the phone's back button closes it (its own
- * history entry, see `sheetHistory.ts`), and so do Esc, the "⌄" on top and a drag down while the
- * list is at its top. Tapping an app opens it, and the drawer goes with the Início.
+ * history entry, see `sheetHistory.ts`), and so do Esc, the "×", a tap outside it and pushing it
+ * back to the right (it follows the finger). Tapping an app opens it, and the menu goes with the
+ * Início.
  */
 export function AppDrawer({
   ref,
   month,
-  onOpened,
   onClosed,
 }: {
   ref?: Ref<AppDrawerHandle>;
   /** The month the module screens open on: the one the Início is showing. */
   month: Month;
-  /** It finished opening (the up-arrow stops hopping once the person has found it). */
-  onOpened?: () => void;
-  /** It finished closing: the focus goes back to the up-arrow. */
+  /** It finished closing: the focus goes back to the ☰ button. */
   onClosed?: () => void;
 }) {
   const [mounted, setMounted] = useState(false);
@@ -85,26 +100,27 @@ export function AppDrawer({
   const [settled, setSettled] = useState(false);
   const panel = useRef<HTMLDivElement>(null);
   const backdrop = useRef<HTMLDivElement>(null);
-  /** Where the panel has to be as soon as it mounts (and, for `open`, where it slides to). */
-  const start = useRef<{ hidden: number; slideTo?: number } | null>(null);
+  /** Set by `open` before the panel exists: it slides in as soon as it mounts. */
+  const pendingOpen = useRef(false);
   const entry = useRef<string | null>(null);
   const timer = useRef<number | null>(null);
 
-  const height = useCallback(() => panel.current?.offsetHeight ?? window.innerHeight, []);
+  const width = useCallback(() => panel.current?.offsetWidth ?? window.innerWidth, []);
 
+  /** Puts the panel `hidden` px off the right edge (0: all in), sliding there over `ms`. */
   const place = useCallback(
     (hidden: number, ms = 0) => {
       const el = panel.current;
       if (!el) return;
       const transition = ms > 0 ? `${ms}ms ${EASE}` : null;
       el.style.transition = transition ? `transform ${transition}` : 'none';
-      el.style.transform = `translate3d(0, ${hidden}px, 0)`;
+      el.style.transform = `translate3d(${hidden}px, 0, 0)`;
       if (backdrop.current) {
         backdrop.current.style.transition = transition ? `opacity ${transition}` : 'none';
-        backdrop.current.style.opacity = String(Math.max(0, Math.min(1, 1 - hidden / height())));
+        backdrop.current.style.opacity = String(Math.max(0, Math.min(1, 1 - hidden / width())));
       }
     },
-    [height],
+    [width],
   );
 
   const later = useCallback((ms: number, run: () => void) => {
@@ -117,11 +133,8 @@ export function AppDrawer({
 
   const slideOpen = useCallback(() => {
     place(0, IN_MS);
-    later(IN_MS, () => {
-      setSettled(true);
-      onOpened?.();
-    });
-  }, [place, later, onOpened]);
+    later(IN_MS, () => setSettled(true));
+  }, [place, later]);
 
   /** Slides away. `popEntry: false` when its history entry is already gone (the back button took it). */
   const close = useCallback(
@@ -129,13 +142,13 @@ export function AppDrawer({
       if (popEntry && entry.current) popSheetEntry(entry.current);
       entry.current = null;
       setSettled(false);
-      place(height(), BACK_MS);
+      place(width(), BACK_MS);
       later(BACK_MS, () => {
         setMounted(false);
         onClosed?.();
       });
     },
-    [place, height, later, onClosed],
+    [place, width, later, onClosed],
   );
 
   useImperativeHandle(
@@ -143,36 +156,25 @@ export function AppDrawer({
     () => ({
       open: () => {
         if (panel.current) return slideOpen();
-        start.current = { hidden: window.innerHeight, slideTo: 0 };
+        pendingOpen.current = true;
         setMounted(true);
       },
-      follow: (hidden) => {
-        if (timer.current !== null) window.clearTimeout(timer.current);
-        if (panel.current) return place(hidden);
-        start.current = { hidden };
-        setMounted(true);
-      },
-      settle: (open) => (open ? slideOpen() : close(false)),
-      height,
     }),
-    [slideOpen, place, close, height],
+    [slideOpen],
   );
 
-  // First frame of a freshly mounted drawer: where the finger (or the slide) starts from.
+  // First frame of a freshly mounted menu: off the right edge, then the slide in.
   useLayoutEffect(() => {
-    if (!mounted || !start.current) return;
-    const { hidden, slideTo } = start.current;
-    start.current = null;
-    place(hidden);
-    if (slideTo !== undefined) {
-      // The start position has to be laid out before the slide can run from it.
-      void panel.current?.offsetHeight;
-      slideOpen();
-    }
-  }, [mounted, place, slideOpen]);
+    if (!mounted || !pendingOpen.current) return;
+    pendingOpen.current = false;
+    place(width());
+    // The start position has to be laid out before the slide can run from it.
+    void panel.current?.offsetWidth;
+    slideOpen();
+  }, [mounted, place, width, slideOpen]);
 
-  // The latest `close`, so the Início re-rendering under an open drawer pushes no history entry of
-  // its own: one on top of a sheet opened from here, and the back button would close the drawer.
+  // The latest `close`, so the Início re-rendering under an open menu pushes no history entry of
+  // its own: one on top of a sheet opened from here, and the back button would close the menu.
   const closeRef = useRef(close);
   useEffect(() => {
     closeRef.current = close;
@@ -203,7 +205,7 @@ export function AppDrawer({
       <div
         ref={backdrop}
         aria-hidden
-        className="absolute inset-0 bg-black/30 opacity-0 backdrop-blur-md"
+        className="absolute inset-0 bg-black/30 opacity-0 backdrop-blur-sm"
         onClick={() => close()}
       />
       <DrawerPanel
@@ -213,7 +215,7 @@ export function AppDrawer({
         onClose={() => close()}
         onDrag={(distance) => place(distance)}
         onDragEnd={(distance, speed) => {
-          if (drawerCommits(distance, height(), speed)) close();
+          if (drawerCommits(distance, width(), speed)) close();
           else place(0, BACK_MS);
         }}
         onNavigate={() => later(NAVIGATION_FALLBACK_MS, () => close())}
@@ -242,15 +244,15 @@ function DrawerPanel({
   const { user } = useAuth();
   const { settings } = useSettings();
   const { snapshot } = useNotifications();
+  const categories = useMenuCategories();
   // Mounted only in the browser (it opens on a gesture), so the device's choice is read directly.
   const [layout, setLayout] = useState<MoreLayout>(getStoredMoreLayout);
-  const list = useRef<HTMLDivElement>(null);
   const closeButton = useRef<HTMLButtonElement>(null);
 
-  // Pulled down while the list is at its top: the drawer follows the finger and closes.
-  useVerticalDrag(panelRef, {
-    direction: 'down',
-    canStart: () => (list.current?.scrollTop ?? 0) <= 0,
+  // Pushed back to the right: the menu follows the finger and closes. Scrolling the list stays a
+  // scroll (the drag only takes a movement that goes more sideways than up or down).
+  const { wasDragged } = useDirectionalDrag(panelRef, {
+    direction: 'right',
     onMove: onDrag,
     onEnd: onDragEnd,
   });
@@ -265,7 +267,7 @@ function DrawerPanel({
     setStoredMoreLayout(next);
   }
 
-  /** Esc closes; Tab goes round inside the drawer instead of reaching the Início under it. */
+  /** Esc closes; Tab goes round inside the menu instead of reaching the Início under it. */
   function handleKeyDown(event: KeyboardEvent<HTMLDivElement>) {
     if (event.key === 'Escape') {
       event.stopPropagation();
@@ -291,7 +293,9 @@ function DrawerPanel({
   }
 
   const unread = (category: NotificationCategory): number =>
-    snapshot?.notifications.filter((n) => n.category === category && !n.readAt).length ?? 0;
+    categories.has(category)
+      ? (snapshot?.notifications.filter((n) => n.category === category && !n.readAt).length ?? 0)
+      : 0;
 
   const sections: MoreMenuSection[] = [
     ...moreItems(settings).map((group) => ({
@@ -358,35 +362,42 @@ function DrawerPanel({
       ref={panelRef}
       role="dialog"
       aria-modal="true"
-      aria-label="Todos os apps"
+      aria-labelledby="app-menu-title"
       onKeyDown={handleKeyDown}
-      className="bg-background/85 absolute inset-0 flex flex-col backdrop-blur-xl"
-      style={{ transform: 'translate3d(0, 100%, 0)', paddingTop: 'env(safe-area-inset-top)' }}
+      // The click a mouse leaves at the end of a drag is the drag's, not a tap on what is under it.
+      onClickCapture={(event) => {
+        if (!wasDragged()) return;
+        event.preventDefault();
+        event.stopPropagation();
+      }}
+      className="bg-background border-border absolute inset-y-0 right-0 flex w-[min(88vw,26rem)] flex-col border-l shadow-2xl"
+      style={{ transform: 'translate3d(100%, 0, 0)', paddingTop: 'env(safe-area-inset-top)' }}
     >
-      <div className="flex shrink-0 flex-col items-center gap-1 px-4 pt-2">
-        <button
-          ref={closeButton}
-          type="button"
-          onClick={onClose}
-          aria-label="Fechar todos os apps"
-          className="text-muted hover:text-foreground flex h-10 w-16 items-center justify-center rounded-full"
-        >
-          <ChevronDown aria-hidden className="h-6 w-6" />
-        </button>
-        <div className="flex w-full items-center justify-between gap-2 pb-2">
-          <h2 className="text-foreground text-lg font-semibold">Todos os apps</h2>
+      <div className="flex shrink-0 items-center justify-between gap-2 py-2 pr-2 pl-4">
+        <h2 id="app-menu-title" className="text-foreground text-lg font-semibold">
+          Menu
+        </h2>
+        <div className="flex items-center gap-1">
           <button
             type="button"
             onClick={toggleLayout}
             aria-label={layout === 'grid' ? 'Ver em lista' : 'Ver em grade'}
-            className="text-muted hover:text-foreground hover:bg-card flex h-10 w-10 shrink-0 items-center justify-center rounded-full transition-colors"
+            className="text-muted hover:text-foreground hover:bg-card flex h-11 w-11 shrink-0 items-center justify-center rounded-full transition-colors"
           >
             <ToggleIcon aria-hidden className="h-5 w-5" />
+          </button>
+          <button
+            ref={closeButton}
+            type="button"
+            onClick={onClose}
+            aria-label="Fechar o menu"
+            className="text-muted hover:text-foreground hover:bg-card flex h-11 w-11 shrink-0 items-center justify-center rounded-full transition-colors"
+          >
+            <X aria-hidden className="h-6 w-6" />
           </button>
         </div>
       </div>
       <div
-        ref={list}
         className="min-h-0 flex-1 overflow-y-auto overscroll-contain pb-10"
         style={{ paddingBottom: 'calc(2.5rem + env(safe-area-inset-bottom))' }}
       >

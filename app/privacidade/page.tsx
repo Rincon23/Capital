@@ -147,7 +147,7 @@ export default async function PrivacyPage() {
 
       <Section title="Apagar os seus dados">
         <p>
-          Em Configurações (na bandeja de apps, a setinha embaixo da Início), &quot;Apagar todos os
+          Em Configurações (no menu ☰, no canto de cima da Início), &quot;Apagar todos os
           dados&quot; apaga tudo o que você lançou em todos os módulos
           {connections.length > 0 ? ` (inclusive as conexões ${connections.join(' e ')})` : ''} e mantém a
           conta. &quot;Excluir minha conta&quot;, no mesmo lugar, apaga a conta e todos os dados dela de uma

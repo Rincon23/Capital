@@ -3,9 +3,12 @@
 import { useCallback, useEffect, useRef, type RefObject } from 'react';
 import { FlickMeter, LOCK_DISTANCE, MIN_RATIO } from './swipePhysics';
 
-export interface VerticalDragOptions {
-  /** Which way the drag goes: up (opening something from below) or down (closing it). */
-  direction: 'up' | 'down';
+export interface DirectionalDragOptions {
+  /**
+   * Which way the drag goes: up (opening something from below), down (closing it) or right (the
+   * menu that came in from the right, pushed back out).
+   */
+  direction: 'up' | 'down' | 'right';
   /** Asked when the finger goes down; false leaves the gesture alone (a list that is scrolled). */
   canStart?: (target: EventTarget | null) => boolean;
   /** `distance` (px, ≥ 0) travelled the right way since the drag was recognised. */
@@ -18,6 +21,12 @@ export interface VerticalDragOptions {
 /** How long after a drag the click it may leave behind is still the drag's, not a tap. */
 const CLICK_AFTER_DRAG_MS = 400;
 
+/** How far a movement of (dx, dy) went the way of `direction`, and how far across it. */
+function split(direction: DirectionalDragOptions['direction'], dx: number, dy: number) {
+  if (direction === 'right') return { along: dx, across: dy };
+  return { along: direction === 'up' ? -dy : dy, across: dx };
+}
+
 interface DragState {
   x: number;
   y: number;
@@ -27,15 +36,15 @@ interface DragState {
 }
 
 /**
- * A drag up or down on `ref` that the screen follows (the up-arrow opening the app drawer, the
- * drawer pulled down to close, the widget tray). The page scroll is never switched off with CSS:
- * on touch, a gesture that goes the right way calls `preventDefault` on its `touchmove`s (the
- * listener is not passive), which is what keeps the browser from also scrolling; anything else —
- * a scroll the other way, a sideways swipe — is left to the browser. A mouse drags too.
+ * A drag one way on `ref` that the screen follows (the widget tray going up or down, the menu
+ * pushed back to the right). The page scroll is never switched off with CSS: on touch, a gesture
+ * that goes the right way calls `preventDefault` on its `touchmove`s (the listener is not
+ * passive), which is what keeps the browser from also scrolling; anything else — a scroll the
+ * other way, a swipe across — is left to the browser. A mouse drags too.
  *
  * `wasDragged()` tells a tap from the end of a drag, for the element's own `onClick`.
  */
-export function useVerticalDrag(ref: RefObject<HTMLElement | null>, options: VerticalDragOptions) {
+export function useDirectionalDrag(ref: RefObject<HTMLElement | null>, options: DirectionalDragOptions) {
   const latest = useRef(options);
   useEffect(() => {
     latest.current = options;
@@ -46,7 +55,6 @@ export function useVerticalDrag(ref: RefObject<HTMLElement | null>, options: Ver
     const el = ref.current;
     if (!el) return;
     let state: DragState | null = null;
-    const along = (dy: number) => (latest.current.direction === 'up' ? -dy : dy);
 
     function begin(x: number, y: number, time: number, target: EventTarget | null) {
       const opts = latest.current;
@@ -59,11 +67,10 @@ export function useVerticalDrag(ref: RefObject<HTMLElement | null>, options: Ver
     /** Whether this movement belongs to the drag (and so must not scroll the page). */
     function move(x: number, y: number, time: number): boolean {
       if (!state || state.dropped) return false;
-      const dx = x - state.x;
-      const distance = along(y - state.y);
+      const { along: distance, across } = split(latest.current.direction, x - state.x, y - state.y);
       if (!state.locked) {
-        if (Math.abs(dx) < LOCK_DISTANCE && Math.abs(distance) < LOCK_DISTANCE) return distance > 0;
-        if (distance <= 0 || Math.abs(distance) < Math.abs(dx) * MIN_RATIO) {
+        if (Math.abs(across) < LOCK_DISTANCE && Math.abs(distance) < LOCK_DISTANCE) return distance > 0;
+        if (distance <= 0 || Math.abs(distance) < Math.abs(across) * MIN_RATIO) {
           state.dropped = true;
           return false;
         }
@@ -74,12 +81,12 @@ export function useVerticalDrag(ref: RefObject<HTMLElement | null>, options: Ver
       return true;
     }
 
-    function end(y: number, time: number) {
+    function end(x: number, y: number, time: number) {
       const finished = state;
       state = null;
       if (!finished?.locked) return;
       endedAt.current = performance.now();
-      const distance = along(y - finished.y);
+      const distance = split(latest.current.direction, x - finished.x, y - finished.y).along;
       latest.current.onEnd(Math.max(0, distance), finished.meter.speed(distance, time));
     }
 
@@ -108,7 +115,7 @@ export function useVerticalDrag(ref: RefObject<HTMLElement | null>, options: Ver
     };
     const onTouchEnd = (event: TouchEvent) => {
       const touch = event.changedTouches[0];
-      if (touch) end(touch.clientY, event.timeStamp);
+      if (touch) end(touch.clientX, touch.clientY, event.timeStamp);
       else cancel();
     };
 
@@ -120,7 +127,7 @@ export function useVerticalDrag(ref: RefObject<HTMLElement | null>, options: Ver
       if (event.pointerType !== 'mouse') return;
       window.removeEventListener('pointermove', onPointerMove);
       window.removeEventListener('pointerup', onPointerUp);
-      end(event.clientY, event.timeStamp);
+      end(event.clientX, event.clientY, event.timeStamp);
     };
     const onPointerDown = (event: PointerEvent) => {
       if (event.pointerType !== 'mouse' || event.button !== 0) return;

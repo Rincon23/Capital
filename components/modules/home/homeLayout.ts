@@ -7,8 +7,11 @@ import type { CSSProperties } from 'react';
  * (the track covers it exactly), so nothing has to be measured to lay it out.
  */
 
-/** The strip under the áreas: the up-arrow ("Apps"). */
-export const HOME_FOOTER_HEIGHT = '3rem';
+/**
+ * The thin strip under the áreas (the menu is the ☰ at the top, so nothing else lives down here):
+ * just enough room for the squares of the telas not to touch the bottom edge.
+ */
+export const HOME_FOOTER_HEIGHT = '0.75rem';
 
 /**
  * The lane right above that strip where the squares of the telas float, over the áreas (no strip

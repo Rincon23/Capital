@@ -104,7 +104,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   return (
     <ToastContext.Provider value={value}>
       {children}
-      {/* Above the Início's dots and up-arrow (and the widget tray), below the sheets, and never
+      {/* Above the Início's squares and floating buttons (and the widget tray), below the sheets, and never
           blocking taps when empty. */}
       <div
         className="pointer-events-none fixed inset-x-0 z-[45] flex flex-col items-center px-4"

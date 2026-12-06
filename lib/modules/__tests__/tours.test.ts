@@ -54,11 +54,11 @@ describe('tours dos módulos', () => {
     expect(missing).toEqual([]);
   });
 
-  it('nunca aponta para a setinha nem para as bandejas da Início, que não são do módulo', () => {
+  it('nunca aponta para o menu nem para a bandeja de widgets da Início, que não são do módulo', () => {
     const anchors = MODULE_KEYS.flatMap((key) => MODULE_TOURS[key].map((step) => step.anchor));
     expect(anchors.filter((anchor) => anchor.startsWith('nav-'))).toEqual([]);
     const read = (file: string) => readFileSync(path.join(process.cwd(), file), 'utf8');
-    // The up-arrow's drawer carries no anchor at all.
+    // The menu (the ☰ of the Início) carries no anchor at all.
     expect(read('components/layout/AppDrawer.tsx') + read('components/layout/MoreMenu.tsx')).not.toMatch(
       /\sdata-tour=/,
     );
