@@ -38,8 +38,10 @@ yarn-error.log*
 .vercel
 
 # agent skills — local dev tooling, re-add with: npx skills add supabase/agent-skills
+# (as skills capital-* são do projeto: uma por módulo, versionadas)
 /.agents/
-/.claude/skills/
+/.claude/skills/*
+!/.claude/skills/capital-*/
 /skills-lock.json
 
 # typescript
