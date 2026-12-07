@@ -209,6 +209,8 @@ export const expenseSchema = z.object({
   recurringId: z.preprocess(absentAsUndefined, z.string().max(100).optional()),
   // Absent (an older client) keeps the tags the expense already has.
   tagIds: tagIdsSchema.optional(),
+  /** A card purchase moved to another bill by hand (the month that bill is due). */
+  billMonth: z.preprocess(absentAsUndefined, monthKeySchema.optional()),
 });
 
 export const monthDataSchema = z.object({
@@ -261,6 +263,8 @@ export const installmentPlanSchema = z.object({
   paidCount: z.preprocess(absentAsUndefined, z.number().int().min(0).max(120).optional()),
   /** Charges paid ahead of time ("adiantar parcelas"). */
   advancedCount: z.preprocess(absentAsUndefined, z.number().int().min(0).max(120).optional()),
+  /** Months added to each charge to find its bill; absent keeps what the purchase has. */
+  billOffset: z.preprocess(absentAsUndefined, z.number().int().min(0).max(1).optional()),
   /** The recurring template it was launched from ("Contas do mês"). */
   recurringId: z.preprocess(absentAsUndefined, z.string().max(100).optional()),
   tagIds: tagIdsSchema.optional(),
@@ -270,6 +274,8 @@ export const creditCardSchema = z.object({
   id: z.string().min(1).max(100),
   name: z.string().trim().min(1, 'Dê um nome ao cartão.').max(60),
   dueDay: z.number().int().min(1).max(31),
+  /** The last day of purchases of each bill; absent when the person did not say. */
+  closingDay: z.preprocess(absentAsUndefined, z.number().int().min(1).max(31).optional()),
   dueMonth: z.enum(['same', 'next']),
   notifyEnabled: z.boolean(),
   notifyBeforeDays: z.number().int().min(0).max(30),

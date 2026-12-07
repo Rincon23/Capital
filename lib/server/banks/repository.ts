@@ -31,6 +31,14 @@ import {
   type BankInvestmentDetails,
 } from '@/lib/banks/data';
 import { counterpartName, IGNORE_LABELS, ignoreReason, namesByDocument, shortName } from '@/lib/banks/review';
+import {
+  commonDay,
+  compareBill,
+  type BankBillCheck,
+  type BillBankTransaction,
+  type BillCapitalLine,
+} from '@/lib/banks/cardBill';
+import { addDays as shiftDay, daysBetween } from '@/lib/budget/cards';
 import { round2 } from '@/lib/budget/money';
 import {
   bankAccounts,
@@ -686,41 +694,167 @@ export class PostgresBanksRepository {
   }
 
   /**
-   * What the bank says is owed on each Capital card: the balance of the bank cards tied to it,
-   * summed, with when the bank sent it. The only total of a bank that leaves the server besides
-   * the Reserva's, and only for the Cartão to show beside its own bill (`BankCardDebt`).
+   * What the bank says about each Capital card: the limit used (the balance of the bank cards tied
+   * to it, summed), the limit, and the days of its bills, with when the bank sent it. Only for the
+   * Cartão: the limit bar ("No banco: R$ X usados de R$ Y") and "Usar" in the card's form.
    */
   async cardDebts(): Promise<BankCardDebt[]> {
     const rows = await this.db
       .select({
+        accountId: bankAccounts.accountId,
         cardId: bankAccounts.capitalCardId,
         balance: bankAccounts.balance,
         balanceAt: bankAccounts.balanceAt,
+        creditLimit: bankAccounts.creditLimit,
+        dueDate: bankAccounts.dueDate,
       })
       .from(bankAccounts)
       .where(
-        and(
-          eq(bankAccounts.userId, this.userId),
-          eq(bankAccounts.kind, 'card'),
-          isNotNull(bankAccounts.capitalCardId),
-          isNotNull(bankAccounts.balance),
-        ),
+        and(eq(bankAccounts.userId, this.userId), eq(bankAccounts.kind, 'card'), isNotNull(bankAccounts.capitalCardId)),
       )
       .orderBy(asc(bankAccounts.accountId));
-    const byCard = new Map<string, BankCardDebt>();
+    if (rows.length === 0) return [];
+    const bills = await this.db
+      .select({ accountId: bankBills.accountId, dueDate: bankBills.dueDate, details: bankBills.details })
+      .from(bankBills)
+      .where(and(eq(bankBills.userId, this.userId), inArray(bankBills.accountId, rows.map((row) => row.accountId))))
+      .orderBy(desc(bankBills.dueDate));
+
+    const byCard = new Map<string, BankCardDebt & { dueDates: (string | null)[]; closingDates: (string | null)[] }>();
     for (const row of rows) {
-      if (row.cardId === null || row.balance === null) continue;
+      if (row.cardId === null) continue;
       const at = row.balanceAt?.toISOString() ?? null;
+      const own = bills.filter((bill) => bill.accountId === row.accountId);
+      const dueDates = [row.dueDate, ...own.map((bill) => bill.dueDate)];
+      const closingDates = own.map((bill) => bill.details.closingDate ?? null);
       const debt = byCard.get(row.cardId);
       if (!debt) {
-        byCard.set(row.cardId, { cardId: row.cardId, amount: round2(row.balance), updatedAt: at });
+        byCard.set(row.cardId, {
+          cardId: row.cardId,
+          amount: row.balance === null ? null : round2(row.balance),
+          updatedAt: at,
+          creditLimit: row.creditLimit === null ? null : round2(row.creditLimit),
+          dueDay: null,
+          closingDay: null,
+          dueDates,
+          closingDates,
+        });
         continue;
       }
-      debt.amount = round2(debt.amount + row.balance);
+      debt.amount = row.balance === null ? debt.amount : round2((debt.amount ?? 0) + row.balance);
+      debt.creditLimit = row.creditLimit === null ? debt.creditLimit : round2((debt.creditLimit ?? 0) + row.creditLimit);
       // The oldest read of them: the sum is only as fresh as its stalest part.
       debt.updatedAt = debt.updatedAt === null || at === null ? null : at < debt.updatedAt ? at : debt.updatedAt;
+      debt.dueDates.push(...dueDates);
+      debt.closingDates.push(...closingDates);
     }
-    return [...byCard.values()];
+    return [...byCard.values()].map(({ dueDates, closingDates, ...debt }) => ({
+      ...debt,
+      dueDay: commonDay(dueDates),
+      closingDay: commonDay(closingDates),
+    }));
+  }
+
+  /**
+   * The bill of a Capital card due on `bill.dueDate`, next to the bank's (see `lib/banks/cardBill`):
+   * when the bank already closed a bill due within a week of it, its total and its purchases (by
+   * `billId`); otherwise the bank's purchases of the bill's days so far, without a total. Null when no
+   * bank card is tied to this card.
+   */
+  async cardBillCheck(
+    cardId: string,
+    bill: { dueDate: string; from: string; to: string },
+    lines: BillCapitalLine[],
+  ): Promise<BankBillCheck | null> {
+    const accounts = await this.db
+      .select({ accountId: bankAccounts.accountId, balanceAt: bankAccounts.balanceAt })
+      .from(bankAccounts)
+      .where(and(eq(bankAccounts.userId, this.userId), eq(bankAccounts.kind, 'card'), eq(bankAccounts.capitalCardId, cardId)));
+    if (accounts.length === 0) return null;
+    const accountIds = accounts.map((account) => account.accountId);
+    const stamps = accounts.map((account) => account.balanceAt?.toISOString() ?? null);
+    const updatedAt = stamps.some((stamp) => stamp === null) ? null : (stamps as string[]).sort()[0] ?? null;
+
+    const bills = await this.db
+      .select({ billId: bankBills.billId, dueDate: bankBills.dueDate, total: bankBills.totalAmount })
+      .from(bankBills)
+      .where(and(eq(bankBills.userId, this.userId), inArray(bankBills.accountId, accountIds)));
+    const dueDateOfBill = new Map(bills.map((item) => [item.billId, item.dueDate]));
+    const near = bills.filter((item) => Math.abs(daysBetween(item.dueDate, bill.dueDate)) <= 7);
+
+    const rows = await this.db
+      .select({
+        id: bankTransactions.transactionId,
+        date: bankTransactions.date,
+        amount: bankTransactions.amount,
+        description: bankTransactions.description,
+        billId: bankTransactions.billId,
+        installmentNumber: bankTransactions.installmentNumber,
+        totalInstallments: bankTransactions.totalInstallments,
+        purchaseDate: bankTransactions.purchaseDate,
+        entryId: bankTransactions.entryId,
+      })
+      .from(bankTransactions)
+      .where(
+        and(
+          eq(bankTransactions.userId, this.userId),
+          inArray(bankTransactions.accountId, accountIds),
+          gte(bankTransactions.date, shiftDay(bill.from, -75)),
+          lte(bankTransactions.date, shiftDay(bill.to, 75)),
+        ),
+      );
+    const tied = new Map<string, string[]>();
+    if (rows.length > 0) {
+      const links = await this.db
+        .select({ transactionId: bankLinks.transactionId, entryId: bankLinks.entryId })
+        .from(bankLinks)
+        .where(and(eq(bankLinks.userId, this.userId), inArray(bankLinks.transactionId, rows.map((row) => row.id))));
+      for (const link of links) tied.set(link.transactionId, [...(tied.get(link.transactionId) ?? []), link.entryId]);
+    }
+    const all: BillBankTransaction[] = rows.map((row) => ({
+      id: row.id,
+      date: row.date,
+      amount: row.amount,
+      description: row.description,
+      billId: row.billId,
+      installmentNumber: row.installmentNumber,
+      totalInstallments: row.totalInstallments,
+      purchaseDate: row.purchaseDate,
+      entryIds: [...(row.entryId ? [row.entryId] : []), ...(tied.get(row.id) ?? [])],
+    }));
+
+    if (near.length > 0) {
+      const ids = new Set(near.map((item) => item.billId));
+      return compareBill({
+        kind: 'closed',
+        inBill: all.filter((tx) => tx.billId !== null && ids.has(tx.billId)),
+        around: all,
+        lines,
+        bankTotal: near.some((item) => item.total === null) ? null : near.reduce((total, item) => total + (item.total ?? 0), 0),
+        bankDueDate: near.map((item) => item.dueDate).sort()[0],
+        dueDateOfBill,
+        updatedAt,
+      });
+    }
+    // The open bill: what the bank has of the bill's days that is on no closed bill yet. Of an
+    // instalment, only the first: the others belong to the bills of the months to come.
+    const inOpen = all.filter(
+      (tx) =>
+        tx.billId === null &&
+        (tx.purchaseDate ?? tx.date) >= bill.from &&
+        (tx.purchaseDate ?? tx.date) <= bill.to &&
+        (tx.installmentNumber === null || tx.installmentNumber <= 1),
+    );
+    return compareBill({
+      kind: 'open',
+      inBill: inOpen,
+      around: all,
+      lines,
+      bankTotal: null,
+      bankDueDate: null,
+      dueDateOfBill,
+      updatedAt,
+    });
   }
 
   /** Ties a bank card to a Capital card (null: "não informado"). */

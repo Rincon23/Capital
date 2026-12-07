@@ -1,19 +1,24 @@
-import { currentMonthKey, nextMonth, todayISO } from './date';
+import { nextMonth, previousMonth, shiftMonth, todayISO } from './date';
 import { round2, sum } from './money';
 import type { CardBillPayment, CardSettings, CreditCard, Month } from './types';
 
 /**
  * The cards and their bills (module "Cartão").
  *
- * A bill is the pair (card, competence), and **no bill ever leaves on its own**: it stays a debt
- * until the person taps "Fatura paga", however late it gets. That is true of a registered card
- * and just as true of the purchases where nobody said which card it was — those form the
- * "Não informado" bill (`UNASSIGNED_CARD_ID`), which works exactly like a card's, with a single
- * difference: it has no due date, so there is nothing to warn about.
+ * A bill is the pair (card, **the month it is due**), the way a bank names it: "Fatura de
+ * novembro" is the one due in November. Which purchases it takes comes from the card's closing
+ * day ("fecha no dia"): a purchase up to the closing goes to the bill due right after it, one made
+ * after the closing to the next. A card without a closing day keeps the rule of before: the
+ * purchases of a whole month, due that month or the next (`dueMonth`). The budget is another
+ * thing: a purchase counts in the month it was made, whatever bill it is on (`bill.ts`).
  *
- * Nothing here is stored: the due date, the postponement off a weekend and how late a bill is
- * all come from the card's `dueDay` and today's date. What each bill is worth is the other half
- * of the module and lives in `bill.ts`.
+ * **No bill ever leaves on its own**: it stays a debt until the person taps "Fatura paga",
+ * however late it gets. That is true of a registered card and just as true of the purchases where
+ * nobody said which card it was — those form the "Não informado" bill (`UNASSIGNED_CARD_ID`),
+ * named by the month of its purchases, which has no due date, so there is nothing to warn about.
+ *
+ * Nothing here is stored: the due and closing dates, the postponement off a weekend and how late a
+ * bill is all come from the card's days and today's date. What each bill is worth is in `bill.ts`.
  */
 
 export const DEFAULT_CARD_SETTINGS: CardSettings = {
@@ -70,7 +75,7 @@ export function daysBetween(from: string, to: string): number {
 /**
  * Saturdays and Sundays are not banking days: a bill due on one is paid on the Monday. It may
  * land in the next month (a Sunday the 31st becomes the 1st) — that is right, and it never
- * changes which competence the bill belongs to. Holidays are not considered: they would need a
+ * changes which month the bill is named after. Holidays are not considered: they would need a
  * calendar the app does not have.
  */
 export function nextBankingDay(date: string): string {
@@ -80,36 +85,100 @@ export function nextBankingDay(date: string): string {
   return date;
 }
 
-/** The card's day for the bill of `month`, before the weekend is taken into account. */
-export function nominalDueDate(card: Pick<CreditCard, 'dueDay' | 'dueMonth'>, month: Month): string {
-  const target = card.dueMonth === 'same' ? month : nextMonth(month);
-  return `${target}-${pad(Math.min(card.dueDay, lastDayOfMonth(target)))}`;
+/** What the bill math needs of a card: its due day and, when the person said it, its closing day. */
+export type CardDays = Pick<CreditCard, 'dueDay' | 'dueMonth' | 'closingDay'>;
+
+function dayIn(month: Month, day: number): string {
+  return `${month}-${pad(Math.min(day, lastDayOfMonth(month)))}`;
 }
 
-/** The day the bill of `month` is actually paid on: the card's day, off the weekend. */
-export function billDueDate(card: Pick<CreditCard, 'dueDay' | 'dueMonth'>, month: Month): string {
+/** The card's day in the month the bill is due, before the weekend is taken into account. */
+export function nominalDueDate(card: Pick<CreditCard, 'dueDay'>, month: Month): string {
+  return dayIn(month, card.dueDay);
+}
+
+/** The day the bill due in `month` is actually paid on: the card's day, off the weekend. */
+export function billDueDate(card: Pick<CreditCard, 'dueDay'>, month: Month): string {
   return nextBankingDay(nominalDueDate(card, month));
 }
 
 /**
- * The day the next charge on `card` falls on: its own day in the current competence while that
- * has not passed, the next competence's afterwards. Always the card's own day, never the one
- * pushed off a weekend — every later instalment is "first charge + k months", so starting from a
- * postponed day would drag the whole series along.
+ * The bill a purchase made on `date` goes to, by the month it is due.
+ *
+ * - With a closing day: up to the closing (that day included), the bill due right after it; after
+ *   the closing, the next one. A card that closes before its due day in the same month (fecha 23,
+ *   vence 30) has the bill of a closing due that month; one that closes on a later day (fecha 27,
+ *   vence 5) has it due the month after.
+ * - Without one (the rule of before): the whole month, due that month or the next (`dueMonth`).
+ * - Without a card ("Não informado"): the month of the purchase.
  */
-export function nextChargeDate(card: Pick<CreditCard, 'dueDay' | 'dueMonth'>, today = todayISO()): string {
-  const month = currentMonthKey(new Date(`${today}T12:00:00`));
-  const due = nominalDueDate(card, month);
-  return due >= today ? due : nominalDueDate(card, nextMonth(month));
+export function cardBillMonth(card: CardDays | null | undefined, date: string): Month {
+  const month = date.slice(0, 7);
+  if (!card) return month;
+  if (card.closingDay) {
+    const afterClosing = date > dayIn(month, card.closingDay) ? 1 : 0;
+    const dueLater = card.closingDay < card.dueDay ? 0 : 1;
+    return shiftMonth(month, dueLater + afterClosing);
+  }
+  return card.dueMonth === 'same' ? month : nextMonth(month);
 }
 
-/** What each card owes in one competence, as the bill math groups it. */
+/**
+ * The last day of purchases of the bill due in `month`. Without a closing day it is the last day
+ * of the month of its purchases.
+ */
+export function billClosingDate(card: CardDays, month: Month): string {
+  if (card.closingDay) {
+    return dayIn(card.closingDay < card.dueDay ? month : previousMonth(month), card.closingDay);
+  }
+  const purchases = card.dueMonth === 'same' ? month : previousMonth(month);
+  return dayIn(purchases, 31);
+}
+
+/** The days whose purchases go to the bill due in `month` (both ends included). */
+export function billPurchaseWindow(card: CardDays, month: Month): { from: string; to: string } {
+  return { from: addDays(billClosingDate(card, previousMonth(month)), 1), to: billClosingDate(card, month) };
+}
+
+/** The bill a purchase made today goes to: the one still open. */
+export function openBillMonth(card: CardDays | null | undefined, today: string): Month {
+  return cardBillMonth(card, today);
+}
+
+/**
+ * The day the first charge of a purchase made on `date` falls on: the due day of the bill it goes
+ * to. Always the card's own day, never the one pushed off a weekend — every later instalment is
+ * "first charge + k months", so starting from a postponed day would drag the whole series along.
+ */
+export function nextChargeDate(card: CardDays, date = todayISO()): string {
+  const due = nominalDueDate(card, cardBillMonth(card, date));
+  // Only a card due "no mesmo mês" with no closing day can give a day already gone (a purchase
+  // after the due day): a charge never comes before the purchase, so it is the next bill's.
+  return due < date ? nominalDueDate(card, nextMonth(due.slice(0, 7))) : due;
+}
+
+/** What each card owes in one bill (the month it is due), as the bill math groups it. */
 export interface CardBillTotal {
   month: Month;
   /** A registered card's id, or `UNASSIGNED_CARD_ID`. */
   cardId: string;
   total: number;
 }
+
+/**
+ * Where a bill stands: still taking purchases, closed and waiting to be paid, late, paid, or one
+ * after the open bill (only instalments there yet).
+ */
+export type BillStatus = 'open' | 'closed' | 'late' | 'paid' | 'next';
+
+/** The badge of each state, as the bank app says it. */
+export const BILL_STATUS_LABELS: Record<BillStatus, string> = {
+  open: 'Aberta',
+  closed: 'Fechada',
+  late: 'Atrasada',
+  paid: 'Paga',
+  next: 'Próxima',
+};
 
 /** One bill, ready for the screens. */
 export interface CardBill {
@@ -127,7 +196,10 @@ export interface CardBill {
   postponedFrom: string | null;
   /** Days from today to `dueDate`: 0 today, negative when it is late. */
   daysUntilDue: number | null;
-  /** A competence after the current one: already committed, but not a bill to pay yet. */
+  /** The last day of purchases; null for "Não informado". */
+  closingDate: string | null;
+  status: BillStatus;
+  /** A bill after the open one: already committed, but not a bill to pay yet. */
   future: boolean;
 }
 
@@ -144,11 +216,22 @@ export function cardNameOf(cards: CreditCard[], cardId: string): string {
   return cards.find((card) => card.id === cardId)?.name ?? UNASSIGNED_CARD_LABEL;
 }
 
+/** Where a bill stands today (see `BillStatus`). */
+export function billStatusOf(
+  bill: Pick<CardBill, 'month' | 'paid' | 'daysUntilDue'>,
+  openMonth: Month,
+): BillStatus {
+  if (bill.paid) return 'paid';
+  if (bill.month > openMonth) return 'next';
+  if (bill.daysUntilDue !== null && bill.daysUntilDue < 0) return 'late';
+  return bill.month === openMonth ? 'open' : 'closed';
+}
+
 /**
  * Every bill worth showing: the open ones of each card (however old), the ones already paid (so
- * the screen can say so) and the "Não informado" bill, which behaves like all the others. A
- * competence later than the current one is marked `future`: it is committed money, but there is
- * nothing to pay there yet. Ordered by the day they have to be paid.
+ * the screen can say so) and the "Não informado" bill, which behaves like all the others. A bill
+ * after the open one is marked `future`: it is committed money, but there is nothing to pay there
+ * yet. Ordered by the day they have to be paid.
  */
 export function cardBills(
   cards: CreditCard[],
@@ -174,32 +257,36 @@ export function cardBills(
     const nominal = nominalDueDate(card, row.month);
     const dueDate = nextBankingDay(nominal);
     const when = paidAt.get(`${card.id}:${row.month}`) ?? null;
+    const openMonth = openBillMonth(card, today);
+    const base = { month: row.month, paid: when !== null, daysUntilDue: daysBetween(today, dueDate) };
+    const status = billStatusOf(base, openMonth);
     bills.push({
+      ...base,
       cardId: card.id,
       cardName: card.name,
-      month: row.month,
       total,
-      paid: when !== null,
       paidAt: when,
       dueDate,
       postponedFrom: dueDate === nominal ? null : nominal,
-      daysUntilDue: daysBetween(today, dueDate),
-      future: row.month > current,
+      closingDate: billClosingDate(card, row.month),
+      status,
+      future: row.month > openMonth,
     });
   }
 
   for (const [month, total] of unassigned) {
     const when = paidAt.get(`${UNASSIGNED_CARD_ID}:${month}`) ?? null;
+    const base = { month, paid: when !== null, daysUntilDue: null };
     bills.push({
+      ...base,
       cardId: UNASSIGNED_CARD_ID,
       cardName: UNASSIGNED_CARD_LABEL,
-      month,
       total,
-      paid: when !== null,
       paidAt: when,
       dueDate: null,
       postponedFrom: null,
-      daysUntilDue: null,
+      closingDate: null,
+      status: billStatusOf(base, current),
       future: month > current,
     });
   }
@@ -211,7 +298,7 @@ export function cardBills(
   });
 }
 
-/** The bills still to pay: not marked as paid, and of a competence that already closed. */
+/** The bills still to pay: not marked as paid, and not after the open one. */
 export function openBills(bills: CardBill[]): CardBill[] {
   return bills.filter((bill) => !bill.paid && !bill.future);
 }
@@ -245,16 +332,18 @@ export function dueLabel(bill: CardBill): string {
 
 /**
  * How the bill stands, in a few words, without repeating the due date the screen already shows:
- * "paga em 02/10", "atrasada há 3 dias", "vence hoje", "ainda vai fechar" or "em aberto".
+ * "paga em 02/10", "atrasada há 3 dias", "vence hoje", "fecha em 23/11", "fechada" or "próxima".
  */
 export function billStateLabel(bill: CardBill): string {
   if (bill.paid) return bill.paidAt ? `paga em ${formatDayMonth(bill.paidAt.slice(0, 10))}` : 'paga';
-  if (bill.future) return 'ainda vai fechar';
-  if (bill.daysUntilDue === null) return 'em aberto';
+  if (bill.future) return 'próxima';
+  if (bill.daysUntilDue !== null && bill.daysUntilDue < 0) {
+    const late = -bill.daysUntilDue;
+    return late === 1 ? 'atrasada há 1 dia' : `atrasada há ${late} dias`;
+  }
   if (bill.daysUntilDue === 0) return 'vence hoje';
-  if (bill.daysUntilDue > 0) return 'em aberto';
-  const late = -bill.daysUntilDue;
-  return late === 1 ? 'atrasada há 1 dia' : `atrasada há ${late} dias`;
+  if (bill.status === 'open') return bill.closingDate ? `fecha em ${formatDayMonth(bill.closingDate)}` : 'aberta';
+  return bill.daysUntilDue === null ? 'em aberto' : 'fechada';
 }
 
 /** How the bill's state should be coloured on the screen. */
@@ -274,9 +363,64 @@ export function formatDayMonth(date: string): string {
   return `${day}/${month}`;
 }
 
+const WEEKDAYS_SHORT = ['dom', 'seg', 'ter', 'qua', 'qui', 'sex', 'sáb'];
+
+/** "2026-11-30" -> "seg, 30/11": a bill's due day, with the day of the week. */
+export function formatWeekdayDayMonth(date: string): string {
+  return `${WEEKDAYS_SHORT[weekdayOf(date)]}, ${formatDayMonth(date)}`;
+}
+
+/**
+ * The bill of `cardId` due in `month` as the screen shows it: the one in `bills` when it has
+ * something, or an empty one with the card's days (a bill nothing went to yet still has a due day,
+ * a closing day and a state).
+ */
+export function cardBillOf(
+  cards: CreditCard[],
+  bills: CardBill[],
+  cardId: string,
+  month: Month,
+  today: string,
+): CardBill {
+  const found = bills.find((bill) => bill.cardId === cardId && bill.month === month);
+  if (found) return found;
+  const card = cards.find((item) => item.id === cardId);
+  if (!card) {
+    const base = { month, paid: false, daysUntilDue: null };
+    return {
+      ...base,
+      cardId: UNASSIGNED_CARD_ID,
+      cardName: UNASSIGNED_CARD_LABEL,
+      total: 0,
+      paidAt: null,
+      dueDate: null,
+      postponedFrom: null,
+      closingDate: null,
+      status: billStatusOf(base, today.slice(0, 7)),
+      future: month > today.slice(0, 7),
+    };
+  }
+  const nominal = nominalDueDate(card, month);
+  const dueDate = nextBankingDay(nominal);
+  const openMonth = openBillMonth(card, today);
+  const base = { month, paid: false, daysUntilDue: daysBetween(today, dueDate) };
+  return {
+    ...base,
+    cardId: card.id,
+    cardName: card.name,
+    total: 0,
+    paidAt: null,
+    dueDate,
+    postponedFrom: dueDate === nominal ? null : nominal,
+    closingDate: billClosingDate(card, month),
+    status: billStatusOf(base, openMonth),
+    future: month > openMonth,
+  };
+}
+
 /** The days a bill is notified on: the notice before, the due day itself, and the late nagging. */
 export function billNoticeDays(
-  card: Pick<CreditCard, 'dueDay' | 'dueMonth' | 'notifyBeforeDays'>,
+  card: Pick<CreditCard, 'dueDay' | 'notifyBeforeDays'>,
   month: Month,
   settings: CardSettings,
 ): { advance: string | null; due: string; late: string[] } {

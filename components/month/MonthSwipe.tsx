@@ -83,6 +83,7 @@ export function MonthSwipe({
   min,
   max,
   className = '',
+  ghostLabel = formatMonthLabel,
   children,
 }: {
   month: Month;
@@ -92,6 +93,8 @@ export function MonthSwipe({
   min?: Month;
   max?: Month;
   className?: string;
+  /** How the month waiting at each side is named ("Fatura de janeiro" in the Cartão). */
+  ghostLabel?: (month: Month) => string;
   children: ReactNode;
 }) {
   const wrapper = useRef<HTMLDivElement>(null);
@@ -306,15 +309,17 @@ export function MonthSwipe({
     <div className="overflow-x-clip">
       <div ref={wrapper} className={`relative touch-pan-y ${className}`}>
         <MonthSwipeContext.Provider value={go}>{children}</MonthSwipeContext.Provider>
-        {within(shiftMonth(month, -1)) && <MonthGhost month={shiftMonth(month, -1)} side={-1} />}
-        {within(shiftMonth(month, 1)) && <MonthGhost month={shiftMonth(month, 1)} side={1} />}
+        {within(shiftMonth(month, -1)) && (
+          <MonthGhost label={ghostLabel(shiftMonth(month, -1))} side={-1} />
+        )}
+        {within(shiftMonth(month, 1)) && <MonthGhost label={ghostLabel(shiftMonth(month, 1))} side={1} />}
       </div>
     </div>
   );
 }
 
 /** The month waiting at one side: its name and "Carregando…", like its screen while it loads. */
-function MonthGhost({ month, side }: { month: Month; side: Step }) {
+function MonthGhost({ label, side }: { label: string; side: Step }) {
   return (
     <div
       aria-hidden
@@ -325,7 +330,7 @@ function MonthGhost({ month, side }: { month: Month; side: Step }) {
     >
       <div className="flex items-center justify-between gap-2">
         <span className="text-foreground flex h-11 w-11 items-center justify-center text-xl">‹</span>
-        <span className="text-foreground text-lg font-semibold">{formatMonthLabel(month)}</span>
+        <span className="text-foreground text-lg font-semibold">{label}</span>
         <span className="text-foreground flex h-11 w-11 items-center justify-center text-xl">›</span>
       </div>
       <p className="text-muted py-16 text-center">Carregando…</p>

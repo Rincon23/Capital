@@ -7,7 +7,7 @@ import { drizzle } from 'drizzle-orm/pglite';
 import { migrate } from 'drizzle-orm/pglite/migrator';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { BankCardDebt, BankReview } from '@/lib/banks';
-import type { InstallmentPlan } from '@/lib/budget';
+import { billDueDate, billPurchaseWindow, type CreditCard, type InstallmentPlan } from '@/lib/budget';
 import { addDays } from '@/lib/reminders/time';
 import { PostgresBanksRepository, type StoredTransaction } from '../banks/repository';
 import { applyReviewAction, buildReview, reviewCounts } from '../banks/review';
@@ -1100,17 +1100,21 @@ describe('the cards: what the bank card has that the Capital does not', () => {
         },
       ]);
 
-      expect(await banks.cardDebts()).toEqual([
-        { cardId: 'nubank', amount: 1987.65, updatedAt: '2026-10-20T10:00:00.000Z' },
-      ]);
+      const gold = {
+        cardId: 'nubank',
+        amount: 1987.65,
+        updatedAt: '2026-10-20T10:00:00.000Z',
+        creditLimit: null,
+        dueDay: null,
+        closingDay: null,
+      };
+      expect(await banks.cardDebts()).toEqual([gold]);
 
       // The read of another person, with the same card tied the same way, never comes in.
       const other = await newPerson();
       await other.banks.linkCard('cartao', 'nubank');
-      expect(await banks.cardDebts()).toEqual([
-        { cardId: 'nubank', amount: 1987.65, updatedAt: '2026-10-20T10:00:00.000Z' },
-      ]);
-      expect(await other.banks.cardDebts()).toEqual([{ cardId: 'nubank', amount: 300, updatedAt: null }]);
+      expect(await banks.cardDebts()).toEqual([gold]);
+      expect(await other.banks.cardDebts()).toMatchObject([{ cardId: 'nubank', amount: 300, updatedAt: null }]);
     });
 
     it('two bank cards tied to the same Capital card add up, as old as the oldest read; another Capital card stays apart', async () => {
@@ -1134,19 +1138,19 @@ describe('the cards: what the bank card has that the Capital does not', () => {
       await banks.linkCard('cartao-3', 'amazon');
 
       // 100.10 + 200.20 is 300.29999999999995 in floating point: the sum is rounded to cents.
-      expect(sortedByCard(await banks.cardDebts())).toEqual([
+      expect(sortedByCard(await banks.cardDebts())).toMatchObject([
         { cardId: 'amazon', amount: 50, updatedAt: '2026-10-20T10:00:00.000Z' },
         { cardId: 'nubank', amount: 300.3, updatedAt: '2026-10-18T08:30:00.000Z' },
       ]);
 
       // A read with no date makes the sum undated, whichever of the two comes first.
       await banks.replaceAccounts('item', [card('cartao', 100.1, null), card('cartao-2', 200.2, older)]);
-      expect(await banks.cardDebts()).toEqual([{ cardId: 'nubank', amount: 300.3, updatedAt: null }]);
+      expect(await banks.cardDebts()).toMatchObject([{ cardId: 'nubank', amount: 300.3, updatedAt: null }]);
       await banks.replaceAccounts('item', [card('cartao', 100.1, newer), card('cartao-2', 200.2, null)]);
-      expect(await banks.cardDebts()).toEqual([{ cardId: 'nubank', amount: 300.3, updatedAt: null }]);
+      expect(await banks.cardDebts()).toMatchObject([{ cardId: 'nubank', amount: 300.3, updatedAt: null }]);
     });
 
-    it('a bank card not tied, tied to "não informado" or with no balance is not there', async () => {
+    it('a bank card not tied or tied to "não informado" is not there; one with no balance is, without the amount', async () => {
       const unlinked = await withCards('unlinked');
       expect(await unlinked.banks.cardDebts()).toEqual([]);
 
@@ -1160,7 +1164,36 @@ describe('the cards: what the bank card has that the Capital does not', () => {
         { accountId: 'cartao-2', kind: 'card', name: 'Cartão Zero', balance: 0, currency: 'BRL' },
       ]);
       await noBalance.banks.linkCard('cartao-2', 'amazon');
-      expect(await noBalance.banks.cardDebts()).toEqual([{ cardId: 'amazon', amount: 0, updatedAt: null }]);
+      // Still listed: the Cartão needs to know the card is checked by a bank.
+      expect(sortedByCard(await noBalance.banks.cardDebts())).toMatchObject([
+        { cardId: 'amazon', amount: 0, updatedAt: null },
+        { cardId: 'nubank', amount: null, updatedAt: null },
+      ]);
+    });
+
+    it('brings the limit and, from the bank\'s bills, the most common due and closing days', async () => {
+      const { banks } = await withCards();
+      await banks.replaceAccounts('item', [
+        { accountId: 'cartao', kind: 'card', name: 'Cartão Gold', balance: 812.4, currency: 'BRL', creditLimit: 5000 },
+      ]);
+      const bill = (billId: string, dueDate: string, closingDate: string) => ({
+        billId,
+        accountId: 'cartao',
+        dueDate,
+        totalAmount: 100,
+        minimumPayment: null,
+        currency: 'BRL',
+        details: { closingDate },
+      });
+      await banks.replaceBills('cartao', [
+        bill('b1', '2026-08-10', '2026-08-03'),
+        // 10/10 is a Saturday: the bank put this one on Monday, the day stays 10.
+        bill('b2', '2026-10-12', '2026-10-03'),
+        bill('b3', '2026-09-10', '2026-09-03'),
+      ]);
+      expect(await banks.cardDebts()).toEqual([
+        { cardId: 'nubank', amount: 812.4, updatedAt: null, creditLimit: 5000, dueDay: 10, closingDay: 3 },
+      ]);
     });
 
     it('a checking account never counts, even with a balance and a card on it', async () => {
@@ -1179,5 +1212,105 @@ describe('the cards: what the bank card has that the Capital does not', () => {
         .where(and(eq(schema.bankAccounts.userId, id), eq(schema.bankAccounts.accountId, 'conta')));
       expect(await banks.cardDebts()).toEqual([]);
     });
+  });
+});
+
+describe('a fatura do Cartão ao lado da do banco (cardBillCheck)', () => {
+  const nubank: CreditCard = {
+    id: 'nubank',
+    name: 'Nubank',
+    dueDay: 10,
+    dueMonth: 'next',
+    closingDay: 3,
+    notifyEnabled: false,
+    notifyBeforeDays: 0,
+    isDefault: true,
+    order: 0,
+  };
+
+  async function setup() {
+    const person = await newPerson();
+    await person.wallet.saveCard(nubank);
+    await person.banks.linkCard('cartao', 'nubank');
+    const topicId = (await person.repo.getSettings()).topics[0].id;
+    const spent = (id: string, amount: number, date: string) =>
+      person.repo.saveExpense(date.slice(0, 7), {
+        id,
+        categoryKind: 'topic',
+        topicId,
+        description: id,
+        amount,
+        date,
+        singleInstallmentCard: true,
+        cardId: 'nubank',
+      });
+    const billOf = (month: string) => ({ dueDate: billDueDate(nubank, month), ...billPurchaseWindow(nubank, month) });
+    const linesOf = async (month: string) =>
+      (await person.wallet.getBillLines(month)).filter((line) => line.cardId === 'nubank');
+    await person.banks.replaceBills('cartao', [
+      {
+        billId: 'b-out',
+        accountId: 'cartao',
+        dueDate: '2026-10-13',
+        totalAmount: 150,
+        minimumPayment: null,
+        currency: 'BRL',
+        details: { closingDate: '2026-10-03' },
+      },
+      {
+        billId: 'b-nov',
+        accountId: 'cartao',
+        dueDate: '2026-11-10',
+        totalAmount: 30,
+        minimumPayment: null,
+        currency: 'BRL',
+        details: { closingDate: '2026-11-03' },
+      },
+    ]);
+    return { ...person, spent, billOf, linesOf };
+  }
+
+  it('a fechada: o total do banco, o que falta aqui e o que o banco pôs em outra fatura', async () => {
+    const { banks, spent, billOf, linesOf } = await setup();
+    await spent('mercado', 100, '2026-09-20');
+    // Aqui, na fatura de outubro (fecha 03/10); o banco a pôs na de novembro.
+    await spent('farmacia', 30, '2026-10-02');
+    await banks.upsertTransactions([
+      tx({ transactionId: 'b-mercado', accountId: 'cartao', amount: 100, date: '2026-09-20', billId: 'b-out' }),
+      tx({ transactionId: 'b-uber', accountId: 'cartao', amount: 50, date: '2026-09-25', description: 'UBER', billId: 'b-out' }),
+      tx({ transactionId: 'b-farm', accountId: 'cartao', amount: 30, date: '2026-10-02', billId: 'b-nov' }),
+      // O pagamento da fatura anterior não é compra.
+      tx({ transactionId: 'b-pago', accountId: 'cartao', amount: -900, date: '2026-09-12', billId: 'b-out' }),
+    ]);
+
+    const check = await banks.cardBillCheck('nubank', billOf('2026-10'), await linesOf('2026-10'));
+    expect(check).toMatchObject({
+      kind: 'closed',
+      bankTotal: 150,
+      bankDueDate: '2026-10-13',
+      count: 2,
+      matched: 1,
+      missing: [{ id: 'b-uber', description: 'UBER', amount: 50, installment: null }],
+      elsewhere: [{ lineId: 'farmacia', amount: 30, bankDueDate: '2026-11-10' }],
+    });
+  });
+
+  it('a aberta: só quantas compras do banco desta fatura já estão aqui', async () => {
+    const { banks, spent, billOf, linesOf } = await setup();
+    await spent('livro', 40, '2026-11-10');
+    await banks.upsertTransactions([
+      tx({ transactionId: 'b-livro', accountId: 'cartao', amount: 40, date: '2026-11-10' }),
+      tx({ transactionId: 'b-cafe', accountId: 'cartao', amount: 12, date: '2026-11-15' }),
+      // Parcela 2/3 de uma compra antiga: é das faturas que vêm, não desta.
+      tx({ transactionId: 'b-parc', accountId: 'cartao', amount: 80, date: '2026-11-11', installmentNumber: 2, totalInstallments: 3 }),
+    ]);
+    const check = await banks.cardBillCheck('nubank', billOf('2026-12'), await linesOf('2026-12'));
+    expect(check).toMatchObject({ kind: 'open', bankTotal: null, count: 2, matched: 1 });
+  });
+
+  it('sem cartão do banco ligado, não há o que comparar', async () => {
+    const { banks, billOf } = await setup();
+    await banks.linkCard('cartao', null);
+    expect(await banks.cardBillCheck('nubank', billOf('2026-10'), [])).toBeNull();
   });
 });

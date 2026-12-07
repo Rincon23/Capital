@@ -1,3 +1,4 @@
+import type { BillLine } from '../budget/bill';
 import type { CardBill } from '../budget/cards';
 import type { AdvanceInput } from '../budget/installments';
 import type { CategoryKind } from '../budget/types';
@@ -95,6 +96,8 @@ export interface WalletRepository {
   /** "Adiantar parcelas": shortens the plan and records what was actually paid. */
   advanceInstallment(id: string, input: AdvanceInstallmentInput): Promise<void>;
 
+  /** Everything on the bills due in `month`, every card's (see `billLines`). */
+  getBillLines(month: Month): Promise<BillLine[]>;
   saveCard(card: CreditCard): Promise<void>;
   /** Deletes the card; its purchases stay, untied (they join the "Não informado" bill). */
   deleteCard(id: string): Promise<void>;

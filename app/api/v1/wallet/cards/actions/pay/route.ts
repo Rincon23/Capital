@@ -1,4 +1,5 @@
 import { NextResponse, type NextRequest } from 'next/server';
+import { nextMonth } from '@/lib/budget/date';
 import { PostgresBudgetRepository } from '@/lib/server/budgetRepository';
 import { verifyCardBillAction } from '@/lib/server/cardActionToken';
 import { getDb } from '@/lib/server/db';
@@ -28,10 +29,14 @@ export async function POST(request: NextRequest): Promise<Response> {
     return NextResponse.json({ error: message, code: verified.reason.toUpperCase() }, { status: 401, headers });
   }
 
-  const { userId, cardId, month } = verified.action;
+  const { userId, cardId, legacy } = verified.action;
   try {
     const db = getDb();
     const wallet = new PostgresWalletRepository(db, userId, new PostgresBudgetRepository(db, userId));
+    // A notice sent before the bills were named by their due month: on a card due "no mês
+    // seguinte", the bill it was about is now under the next month.
+    const card = legacy ? (await wallet.listCards()).find((item) => item.id === cardId) : undefined;
+    const month = card?.dueMonth === 'next' ? nextMonth(verified.action.month) : verified.action.month;
     await wallet.payBill({ cardId, month });
   } catch (err) {
     if (err instanceof HttpError) {

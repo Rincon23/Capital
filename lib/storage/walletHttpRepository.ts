@@ -4,9 +4,11 @@ import type {
   CreditCard,
   InstallmentPlan,
   InvestmentBucket,
+  Month,
   RecurringExpense,
   RecurringSettings,
 } from '../budget/types';
+import type { BillLine } from '../budget/bill';
 import { apiRequest, seg } from './apiClient';
 import type { ReservePlan } from '../budget/reserve';
 import type {
@@ -42,6 +44,10 @@ export class HttpWalletRepository implements WalletRepository {
 
   advanceInstallment(id: string, input: AdvanceInstallmentInput): Promise<void> {
     return apiRequest('POST', `/wallet/installments/${seg(id)}/advance`, input);
+  }
+
+  getBillLines(month: Month): Promise<BillLine[]> {
+    return apiRequest('GET', `/wallet/bills/${seg(month)}`);
   }
 
   saveCard(card: CreditCard): Promise<void> {

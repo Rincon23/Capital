@@ -184,12 +184,12 @@ botão fecha); renda e gasto abrem o formulário ali mesmo na Início. Nada diss
   editável na engrenagem de Lançamentos, com nome, descrição e cor), mas somem as metas, o
   percentual e a regra dos 100%. As regras das categorias estão em "Categorias" logo abaixo.
 - **Cartão** (`/cartao`) — tudo do cartão num módulo só: a pergunta "A compra foi no cartão?", os
-  cartões cadastrados, o parcelamento e a fatura de cada mês. Desligado, a pergunta some; gastos
+  cartões cadastrados, o parcelamento e a fatura de cada cartão. Desligado, a pergunta some; gastos
   antigos marcados no cartão continuam marcados. A tela tem três abas, no jeito de um app de
   banco, e está detalhada em "O módulo Cartão" logo abaixo. Fatura vazia diz isso uma vez só, com
   o botão que resolve: "Cadastrar cartão" (sem nenhum cartão, leva à aba Cartões) ou "Lançar compra
-  no cartão" (abre o gasto já marcado no cartão, salvo no mês de hoje); numa fatura que já passou,
-  só a frase.
+  no cartão" (abre o gasto já marcado no cartão, salvo no mês de hoje); numa fatura fechada, paga
+  ou atrasada, só a frase.
 - **Reembolso** (chamava-se "A receber"; o endereço da lista continua `?aba=a-receber`) — dinheiro
   que saiu por outra pessoa, que vai devolver. **Não** entra em nenhuma
   categoria, no rateio dos custos fixos nem no gasto do mês, e **não precisa ser no cartão**:
@@ -280,16 +280,75 @@ botão fecha); renda e gasto abrem o formulário ali mesmo na Início. Nada diss
 
 ### O módulo Cartão
 
-Tudo o que é cartão vive em `/cartao`, em três abas — a **Fatura** olha um mês por vez, os
-**Parcelados** olham os meses à frente e **Cartões** cuida dos cartões em si.
+Tudo o que é cartão vive em `/cartao`, em três abas — a **Fatura** olha uma fatura de um cartão
+por vez, os **Parcelados** olham as faturas à frente e **Cartões** cuida dos cartões em si.
+
+**A fatura leva o nome do mês em que vence** (decisão do dono em 06/12/2026). A "Fatura de
+novembro" é a que vence em novembro, seja de que mês forem as compras. Ela é o par (cartão, mês do
+vencimento); só a "Não informado", que não tem vencimento, leva o mês das compras. A aba Fatura
+mostra **um cartão por vez** (chips no topo, sem "Todos": duas faturas nunca são somadas; "Não
+informado" é mais um chip, quando existe) e abre na fatura aberta do cartão padrão. O título é
+"Fatura de novembro", e o cartão da fatura diz "vence seg, 30/11 · fecha 23/11", o total, o
+**selo** e o "Fatura paga":
+
+- **Aberta**: ainda recebe compras (hoje ≤ fechamento);
+- **Fechada**: depois do fechamento, até o vencimento;
+- **Atrasada**: passou do vencimento e não foi paga;
+- **Paga**: tem "Fatura paga" (com "Marcar como não paga");
+- **Próxima**: depois da aberta. É dinheiro comprometido, não fatura a pagar: sem "Fatura paga",
+  fora da dívida das faturas (as parcelas dela contam na dívida dos parcelados; uma compra em 1×
+  trocada para ela conta na dívida do cartão).
+
+**A fatura de cada compra** (`cardBillMonth` em `lib/budget/cards.ts`), com C = dia do fechamento
+e D = dia do vencimento (o último dia do mês quando o mês é mais curto):
+
+- se C < D (fecha e vence no mesmo mês): até o fechamento (o dia dele incluído), a fatura deste
+  mês; depois, a do mês seguinte;
+- se C ≥ D (fecha no mês anterior ao vencimento, o caso do "vence no começo do mês"): até o
+  fechamento, a do mês seguinte; depois, a de dois meses à frente;
+- **sem o fechamento** ("Não sei"), a regra de antes: as compras de um mês vão para a fatura que
+  vence no mês seguinte (ou no mesmo, nos cartões antigos marcados assim). O `due_month` saiu da
+  tela, mas continua guardado só para esses cartões; um cartão novo é sempre "mês seguinte".
+
+Cada compra vai para a fatura pela **data dela**, e o formulário diz antes de salvar: "Vai para a
+fatura que vence em seg, 30/11", com ‹ › para trocar (até duas faturas para cada lado, quando o
+banco pôs a compra em outra). Trocada à mão, fica em `expenses.bill_month`, com "Voltar para a da
+data"; mudar a data ou o cartão volta para o automático. Só uma compra em 1× troca de fatura: a de
+uma parcela vem da cobrança. **O orçamento continua no mês da compra**: a fatura é que muda.
+
+A parcela n de um parcelado está na fatura do mês da sua cobrança (`chargeBillMonth`), e a 1ª
+cobrança de uma compra nova é o vencimento da fatura em que a compra cai **pela data da compra**
+(`nextChargeDate(cartão, data)`; antes era a data de hoje). Assim a compra em 1× e a parcelada do
+mesmo dia caem na mesma fatura (antes, num cartão "mês seguinte", o parcelado caía uma depois).
+Num cartão antigo "no mesmo mês" sem fechamento, a 1ª cobrança nunca vem antes da compra: a de uma
+compra depois do vencimento é a da fatura seguinte.
+
+As linhas de uma fatura podem vir de até três meses do orçamento: `GET /api/v1/wallet/bills/:mes`
+(`getBillLines`) busca os gastos no cartão de M−2 a M (ou com `bill_month` = M), filtra pela regra
+e manda com cada linha o mês do orçamento dela, onde ela é editada.
+
+**Mudar os dias do cartão não mexe no passado.** Ao salvar outro fechamento ou vencimento, as
+compras em 1× do cartão cuja fatura já venceu ou foi paga ganham `bill_month` com a fatura em que
+estavam, e não se mexem; as da fatura aberta e as seguintes seguem os dias novos.
+
+**Os dados de antes** (`lib/server/cardBillByDueMigration.ts`, uma vez, na primeira subida depois
+da atualização, numa transação só, marcada em `job_runs` como `card-bill-by-due`): nos cartões
+"mês seguinte", "Fatura paga" e os avisos já mandados passam para o mês seguinte (a fatura das
+compras de outubro vencia em novembro e agora se chama novembro), e as compras parceladas que já
+tinham uma cobrança numa fatura passada ganham `installments.bill_offset = 1`, que as deixa nas
+faturas em que estavam (sem duas parcelas da mesma compra numa fatura). As que ainda não começaram
+vão para a fatura certa. Um "Fatura paga ✅" de um aviso mandado antes da atualização é corrigido
+da mesma forma ao ser tocado (o token novo diz que o mês é o do vencimento). As compras em 1× não
+precisam de nada: sem fechamento, a regra nova dá a fatura em que já estavam.
 
 **Fatura × orçamento.** São contas diferentes, e misturá-las era a origem dos erros:
 
-- **Fatura** é o que o banco cobra na competência. É **sempre a parcela** — uma compra em 1× é o
-  caso de uma parcela só. A conta está em `lib/budget/bill.ts`: os gastos no cartão daquela
-  competência que não vieram de um parcelamento, mais as parcelas com linha naquele mês
-  (respeitando um ajuste feito na mão), mais as parcelas cobradas ali que ainda não têm linha
-  (mês que ninguém abriu, ou parcelamento "à vista"), menos o gasto único de um "à vista".
+- **Fatura** é o que o banco cobra numa fatura. É **sempre a parcela** — uma compra em 1× é o
+  caso de uma parcela só. A conta está em `lib/budget/bill.ts`: os gastos no cartão que não vieram
+  de um parcelamento, na fatura da data deles (ou na que a pessoa escolheu), mais as parcelas com
+  linha, na fatura da cobrança (respeitando um ajuste feito na mão), mais as parcelas cobradas ali
+  que ainda não têm linha (mês que ninguém abriu, ou parcelamento "à vista"), menos o gasto único
+  de um "à vista".
 - **Orçamento** é o que consome categoria, e quem manda nisso é a forma de contabilizar a compra.
 
 **Lançar um gasto.** O botão "Cartão" ao lado do valor (rótulo acessível "A compra foi no
@@ -305,7 +364,8 @@ mostram uma linha curta (com o "Não recomendado") e o resto atrás de um ⓘ.
 
 **Parcelar ao lançar o gasto.** Marcando "A compra foi no cartão?" e escolhendo o cartão, o
 formulário pergunta como você pagou: `À vista` ou `Parcelado`. Parcelado pede em quantas vezes
-(2 a 120) e a primeira cobrança (já preenchida com o próximo vencimento do cartão), usa **a
+(2 a 120) e a primeira cobrança (já preenchida com o vencimento da fatura em que a compra cai,
+pela data dela), usa **a
 categoria que você escolheu no formulário** e oferece as duas formas de entrar no orçamento — que
 nunca se chamam "à vista", palavra que fica só para o pagamento:
 
@@ -367,8 +427,11 @@ que ela não tem vencimento nem aviso no celular, porque não há data para avis
 constante `UNASSIGNED_CARD_ID` em `card_bill_payments.card_id`.
 
 **Limite (opcional).** Preenchido no cartão, a aba Fatura mostra "R$ 3.480 de R$ 5.000
-disponíveis" e uma barra, com `disponível = limite − faturas em aberto do cartão − parcelas
-futuras dele`. Em branco, **nada** aparece.
+disponíveis" e uma barra, com `disponível = limite − faturas do cartão ainda não pagas − o que já
+está nas faturas seguintes` (as parcelas e as compras trocadas para elas). Em branco, **nada**
+aparece —
+a não ser com Bancos: debaixo da barra vem "No banco: R$ X usados de R$ Y" (o limite usado e o
+limite do cartão do banco, com "há…"), e sem limite digitado a barra é a do banco.
 
 **Mês fechado trava a compra inteira.** Uma compra parcelada com qualquer parcela em mês fechado
 não pode ser criada, editada nem excluída: o app recusa a operação inteira, diz quais meses estão
@@ -377,12 +440,17 @@ formulário não deixa salvar e `saveInstallment`/`deleteInstallment` respondem 
 parcela sozinha** num mês aberto continua liberado; tocar numa parcela pergunta antes se você
 quer editar a compra toda ou só aquele mês.
 
-**Vencimento.** Sempre calculado (`lib/budget/cards.ts`): o dia do cartão, no mês seguinte à
-competência (ou no mesmo, se a pessoa escolher), caindo para o último dia nos meses curtos e, **se
-cair em sábado ou domingo, passando para a segunda**, como no banco — o adiamento pode atravessar
-o mês sem mudar a competência da fatura. Feriados não entram: precisariam de um calendário que o
-app não tem. Excluir um cartão não apaga nada: as compras só perdem o vínculo e passam para a
-fatura "Não informado".
+**Vencimento e fechamento.** O cartão pede "Vence no dia" e, opcional, "Fecha no dia" (com
+"Não sei" e um ⓘ: é o último dia de compras; o app do banco costuma mostrar o "melhor dia de
+compra", que é o dia seguinte), e mostra o que isso dá: "Compras de hoje vão para a fatura de
+dezembro: fecha 23/12, vence qua, 30/12". Com Bancos, o formulário sugere os dois dias que o
+banco diz — o vencimento mais comum das faturas do banco e o fechamento de `details.closingDate`
+— com **Usar**. O vencimento é sempre calculado (`lib/budget/cards.ts`): o dia do cartão no mês da
+fatura, caindo para o último dia nos meses curtos e, **se cair em sábado ou domingo, passando
+para a segunda**, como no banco — o adiamento pode atravessar o mês sem mudar o nome da fatura.
+Feriados não entram: precisariam de um calendário que o app não tem. Excluir um cartão não apaga
+nada: as compras só perdem o vínculo (e a fatura trocada à mão) e passam para a fatura "Não
+informado" do mês delas.
 
 **Avisos da fatura** (`lib/server/cardBills.ts`): um job por minuto, no mesmo motor dos lembretes,
 avisa no celular com a antecedência escolhida em cada cartão (só no dia, 1, 2, 3, 5 ou 7 dias
@@ -431,7 +499,8 @@ que funciona sem abrir o app (token assinado, igual ao "Realizado" dos lembretes
   só leitura, com a chave da própria pessoa, e serve **só para conferir** o que foi lançado no
   Capital: gastos e recebimentos (as quantidades de ações e cotas são conferidas no Invest +). Nenhum saldo,
   fatura, valor em aberto ou limite do banco aparece, a não ser os saldos das contas que a
-  pessoa marca para a Reserva e o modo à parte **"Ver tudo do banco"** (abaixo).
+  pessoa marca para a Reserva, a fatura e o limite do banco **no Cartão** (abaixo) e o modo à
+  parte **"Ver tudo do banco"** (abaixo).
   - **Configuração em 4 passos**, uma linha e um botão cada, e o app guarda em que passo a pessoa
     parou:
     1. conectar os bancos em meu.pluggy.ai (o app abre o site);
@@ -607,20 +676,34 @@ que funciona sem abrir o app (token assinado, igual ao "Realizado" dos lembretes
     - **fatura**: um pagamento de fatura que bate com uma fatura em aberto **do Capital** sugere
       "Marcar a fatura de out (Nubank) como paga?", sempre com um toque. Nenhuma fatura sai sozinha
       e a fatura do banco nunca aparece;
-    - **no módulo Cartão** (com Bancos ligado): na aba Fatura do mês atual e do
-      anterior, uma linha por cartão ligado, "2 compras do banco não estão aqui · Conferir" (abre
-      a aba Gastos nesse mês, já no bloco do cartão) ou "✓ Confere com o banco". Só contagens:
-      nenhum valor do banco. **Um cartão que nenhum banco confere avisa**: um ⚠ ao lado do total da
-      fatura e a linha "Sem conferir com o banco. Pode faltar algum gasto. · Conectar" (vai para
-      Bancos), em qualquer mês. Quem diz quais cartões estão ligados é `linked`, em
-      `reviewCounts`. Só aparece para quem tem o módulo: uma conta sem acesso continua sem saber
-      que ele existe. **"No banco", ao lado do total** (decisão do dono em 10/11/2026, que muda o
-      "nenhum valor do banco" de 21/10 só neste ponto): na fatura do mês de hoje, quando todos os
-      cartões na tela estão ligados a um cartão do banco, aparece o que o banco diz que está em
-      aberto hoje (`cardDebts`, `GET /api/v1/banks/cards/debts`, a soma dos `balance` dos cartões
-      do banco ligados), com "atualizado há…" e o aviso de que pode ter compras de outra fatura. A
-      fatura continua sendo a soma do que a pessoa lançou: o número do banco fica ao lado, nunca
-      no lugar;
+    - **no módulo Cartão** (com Bancos ligado; decisão do dono em 06/12/2026, que troca o "No
+      banco" ao lado do total de 10/11): cada fatura de um cartão ligado vem **ao lado da do
+      banco** (`cardBillCheck` em `lib/server/banks/repository.ts`, regras puras em
+      `lib/banks/cardBill.ts`, `GET /api/v1/banks/cards/bill-check?card=&month=`). A Pluggy manda
+      as faturas **fechadas** (`bank_bills`, com total e vencimento) e marca com `billId` as
+      compras de cada uma; da fatura aberta, só as compras, nunca um total. Então:
+      - **fechada** (há uma fatura do banco que vence a até 7 dias da nossa): "Fatura do banco
+        (vence 30/11) R$ X · Aqui R$ Y", "✓ Confere com o banco" quando bate, ou a diferença
+        ("Pode ser juros, estorno ou saldo da fatura anterior" quando não falta nada); a lista
+        **"Faltam aqui"** (compras do banco nessa fatura que não estão na nossa), cada uma com
+        **Lançar** (o formulário do gasto já preenchido, que lança e liga à transação, como na
+        conferência; uma parcela vai para **Conferir**, onde vira a compra inteira); e **"No
+        banco, em outra fatura"** (uma compra em 1× nossa que o banco pôs noutra fatura), com
+        **"Mover para a de 30/12"**, que grava o `bill_month`;
+      - **aberta**: só contagens, "No banco, até agora: 5 compras desta fatura, 4 aqui. Falta 1."
+        com **Conferir**; só a 1ª parcela de um parcelado conta (as outras são das faturas que
+        vêm);
+      - o par é feito primeiro pelo que a pessoa ligou na conferência (`entry_id` e `bank_links`),
+        depois pela mesma parcela da mesma compra, depois pelo mesmo valor até 3 dias;
+      - **nada muda sozinho**: só Lançar e Mover, tocados pela pessoa.
+      **Um cartão que nenhum banco confere avisa**: um ⚠ ao lado do total da fatura e a linha
+      "Sem conferir com o banco. Pode faltar algum gasto. · Conectar" (vai para Bancos). Quem diz
+      quais cartões estão ligados é `cardDebts` (`GET /api/v1/banks/cards/debts`), que manda, por
+      cartão do Capital, o limite usado (`balance`, somado quando dois cartões do banco estão
+      ligados ao mesmo), o limite, e os dias do vencimento e do fechamento que as faturas do banco
+      mostram — para a barra do limite ("No banco: R$ X usados de R$ Y") e o "Usar" do formulário
+      do cartão. Só aparece para quem tem o módulo: uma conta sem acesso continua sem saber que
+      ele existe;
     - **quem mandou ou recebeu o Pix**: a linha diz "Pix de Daniel Ferrari" ou "Pix para Ana
       Souza" (primeiro e último nome; empresa com o nome inteiro), e o lançamento já vem com esse
       nome. O nome vem do banco ou, quando um banco só manda o CPF (o BTG), do que outro banco

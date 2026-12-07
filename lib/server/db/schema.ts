@@ -219,7 +219,12 @@ export const cards = pgTable(
     name: text('name').notNull(),
     /** Day of the month the bill is due; a month without that day uses its last day. */
     dueDay: integer('due_day').notNull(),
-    /** Whether the bill of a competence is due in that same month or in the next one. */
+    /** The last day of purchases of each bill ("fecha no dia"); null: the person did not say. */
+    closingDay: integer('closing_day'),
+    /**
+     * Only for a card without a closing day: whether a month's purchases are due that same month
+     * or the next one (the rule of before 2026-12-06; no longer asked).
+     */
     dueMonth: text('due_month').$type<CardDueMonth>().notNull().default('next'),
     notifyEnabled: boolean('notify_enabled').notNull().default(true),
     /** Extra notice before the due date, in days (0 = only on the day itself). */
@@ -236,6 +241,7 @@ export const cards = pgTable(
   (t) => [
     primaryKey({ columns: [t.userId, t.id] }),
     check('cards_due_day', sql`${t.dueDay} between 1 and 31`),
+    check('cards_closing_day', sql`${t.closingDay} is null or ${t.closingDay} between 1 and 31`),
     check('cards_due_month', sql`${t.dueMonth} in ('same', 'next')`),
     check('cards_notify_before_days', sql`${t.notifyBeforeDays} between 0 and 30`),
   ],
@@ -389,6 +395,11 @@ export const expenses = pgTable(
     /** When a "Reembolso" purchase was paid back; null means it still has not been. */
     reimbursedAt: timestamp('reimbursed_at', { withTimezone: true }),
     /**
+     * A card purchase: the bill it is on (the month that bill is due), when the person moved it or a
+     * change of the card's days froze it; null means by the rule of the card's days.
+     */
+    billMonth: text('bill_month'),
+    /**
      * The recurring template it was launched from ("Contas do mês"): what marks that bill as
      * launched in this competence. Not a foreign key, like `card_id`: deleting a template keeps
      * its expenses, which simply stop pointing anywhere.
@@ -413,6 +424,7 @@ export const expenses = pgTable(
     // (Rows with no instalment are unaffected — NULLs never collide in Postgres.)
     unique('expenses_installment_unique').on(t.userId, t.installmentId, t.installmentNumber),
     check('expenses_category_kind', sql`${t.categoryKind} ${CATEGORY_KINDS}`),
+    check('expenses_bill_month_format', sql`${t.billMonth} is null or ${t.billMonth} ~ '^[0-9]{4}-[0-9]{2}$'`),
   ],
 );
 
@@ -523,6 +535,8 @@ export const installments = pgTable(
     paidCount: integer('paid_count').notNull().default(0),
     /** Charges paid ahead of time ("adiantar parcelas"); they leave the bill the same way. */
     advancedCount: integer('advanced_count').notNull().default(0),
+    /** Months added to each charge's month to find its bill (1: an older purchase kept as it was). */
+    billOffset: integer('bill_offset').notNull().default(0),
     /** The recurring template it was launched from, when it was (see `expenses.recurring_id`). */
     recurringId: text('recurring_id'),
     /** Tags every charge of the purchase is born with. */

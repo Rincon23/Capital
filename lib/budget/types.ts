@@ -240,6 +240,14 @@ export interface Expense {
   recurringId?: string;
   /** Ids of its tags (of kind 'expense'). Absent or empty: none. They change no number. */
   tagIds?: string[];
+  /**
+   * A card purchase: the bill it is on, by the month that bill is due (YYYY-MM). Absent means
+   * "by the rule": the card's closing and due days decide it from `date` (`cardBillMonth`). It is
+   * set when the person moves the purchase to another bill, and when a card's days change, on the
+   * purchases of bills already due or paid, so those never move. Instalment lines ignore it: their
+   * bill comes from the plan (`chargeBillMonth`).
+   */
+  billMonth?: Month;
 }
 
 /** A "Reembolso" expense still not paid back, with the month it was recorded in. */
@@ -288,6 +296,13 @@ export interface InstallmentPlan {
    * expense of its own, in the competence the person paid it.
    */
   advancedCount?: number;
+  /**
+   * Added to the month of each charge to find its bill. 0 (absent) for every purchase made since
+   * the bills are named by their due month: a charge dated on the bill's due day is on that bill.
+   * 1 for purchases of before, on cards whose bill was due "in the next month", that already had a
+   * charge on a bill gone by: they stay on the bills they were on (2026-12-06).
+   */
+  billOffset?: number;
   /** The recurring template ("Contas do mês") this purchase was launched from, when it was. */
   recurringId?: string;
   /** Tags every charge of this purchase is born with (see `Tag`). */
@@ -323,7 +338,11 @@ export interface RecurringExpense {
   tagIds?: string[];
 }
 
-/** Whether a card's bill for a competence falls due in that same month or in the next one. */
+/**
+ * For a card without a closing day only (the rule before 2026-12-06): whether the purchases of a
+ * month go to the bill due that same month or the next one. New cards are 'next'; the screen no
+ * longer asks, since the closing day says it better.
+ */
 export type CardDueMonth = 'same' | 'next';
 
 /**
@@ -336,6 +355,11 @@ export interface CreditCard {
   name: string;
   /** Day of the month the bill is due; a month without that day uses its last day. */
   dueDay: number;
+  /**
+   * The last day of purchases of each bill ("fecha no dia"), 1–31 (the last day in shorter
+   * months). Absent: the person did not say, and a bill takes the purchases of a whole month.
+   */
+  closingDay?: number;
   dueMonth: CardDueMonth;
   /** Whether this card's bill notifies at all. */
   notifyEnabled: boolean;
@@ -351,7 +375,8 @@ export interface CreditCard {
 }
 
 /**
- * "Fatura paga": one bill of one card, in one competence. `cardId` is a registered card's id or
+ * "Fatura paga": one bill of one card, named by the month it is due (YYYY-MM); for "Não
+ * informado", by the month of its purchases. `cardId` is a registered card's id or
  * `UNASSIGNED_CARD_ID` — the "Não informado" bill leaves the debt the same way, by being marked
  * as paid, and no bill in Capital ever leaves on its own.
  */

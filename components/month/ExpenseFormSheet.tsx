@@ -4,15 +4,19 @@ import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { CreditCard } from 'lucide-react';
 import {
   amountToInputValue,
+  billDueDate,
+  cardBillMonth,
   currentMonthKey,
   describeSplit,
   formatMonthName,
+  formatWeekdayDayMonth,
   investmentTopicId,
   monthsTouchedBy,
   nextChargeDate,
   parseAmountInput,
   resolveQuickCategories,
   resolveSpecialCategoryLabels,
+  shiftMonth,
   specialCategoryLabel,
   todayISO,
   validateExpense,
@@ -185,10 +189,17 @@ export function ExpenseFormSheet({
     const chosen = cards.find((card) => card.id === cardId) ?? defaultCard;
     return {
       count: String(installmentDraft?.count ?? 10),
-      firstDebitDate: chosen ? nextChargeDate(chosen) : todayISO(),
+      // The bill of the purchase's day, not of today: a purchase typed a few days later still
+      // starts on the bill it was made in.
+      firstDebitDate: chosen ? nextChargeDate(chosen, prefill?.date ?? defaultDateForMonth(month)) : todayISO(),
       accounting: (installmentDraft?.accounting ?? 'upfront') as InstallmentAccounting,
     };
   });
+  /**
+   * The bill a purchase in 1× was moved to by hand ("Vai para a fatura que vence em …" ‹ ›); null:
+   * the one its day and card give. Changing the day or the card goes back to that one.
+   */
+  const [billMonth, setBillMonth] = useState<Month | null>(prefill?.billMonth ?? null);
   const [tagIds, setTagIds] = useState<string[]>(prefill?.tagIds ?? []);
   const [errors, setErrors] = useState<string[]>([]);
   const [closed, setClosed] = useState<Month[] | null>(null);
@@ -197,6 +208,19 @@ export function ExpenseFormSheet({
 
   const needsTopic = categoryKind === 'topic';
   const onCard = cardEnabled && singleInstallmentCard;
+  const chosenCard = cardId ? cards.find((card) => card.id === cardId) : undefined;
+  const validDate = /^\d{4}-\d{2}-\d{2}$/.test(date);
+  const autoBill = chosenCard && validDate ? cardBillMonth(chosenCard, date) : null;
+  /** Changes the purchase's day or card: the bill and the first charge follow it again. */
+  function retarget(nextDate: string, nextCardId: string | undefined) {
+    setBillMonth(null);
+    const card = nextCardId ? cards.find((item) => item.id === nextCardId) : undefined;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(nextDate)) return;
+    setInstallment((current) => ({
+      ...current,
+      firstDebitDate: card ? nextChargeDate(card, nextDate) : nextDate,
+    }));
+  }
   // Splitting is offered on a new card purchase only: an expense that already exists is one
   // line of a month, and turning it into a series would rewrite months it never touched.
   const canSplit = Boolean(onSaveInstallment) && onCard && (allowSplit ?? (!initial && !draft));
@@ -303,6 +327,10 @@ export function ExpenseFormSheet({
             ? singleInstallmentCard
             : (prefill?.singleInstallmentCard ?? false),
           ...(cardId ? { cardId } : {}),
+          // Moved to another bill by hand: kept only while it is not the one the day gives.
+          ...(onCard && autoBill && billMonth && billMonth !== autoBill && !initial?.installmentId
+            ? { billMonth }
+            : {}),
           source,
           // An instalment being edited on its own keeps its link to the plan.
           ...(initial?.installmentId ? { installmentId: initial.installmentId } : {}),
@@ -440,7 +468,10 @@ export function ExpenseFormSheet({
             <input
               type="date"
               value={date}
-              onChange={(e) => setDate(e.target.value)}
+              onChange={(e) => {
+                setDate(e.target.value);
+                retarget(e.target.value, cardId);
+              }}
               className="border-border bg-background text-foreground focus:ring-primary min-h-[44px] rounded-lg border px-3 py-2 text-base outline-none focus:ring-2"
             />
             {!date.startsWith(month) && (
@@ -458,13 +489,24 @@ export function ExpenseFormSheet({
               value={cardId}
               onChange={(id) => {
                 setCardId(id);
-                const chosen = cards.find((card) => card.id === id);
-                setInstallment((current) => ({
-                  ...current,
-                  firstDebitDate: chosen ? nextChargeDate(chosen) : todayISO(),
-                }));
+                retarget(date, id);
               }}
               tourAnchor="cartao-qual"
+            />
+          )}
+
+          {/* Which bill a purchase in 1× goes to, said before saving, and changed with ‹ › when the
+              bank put it on another one. A purchase in instalments shows its bills in the strip. */}
+          {onCard && chosenCard && autoBill && !(canSplit && splitting) && !initial?.installmentId && (
+            <BillChooser
+              due={billDueDate(chosenCard, billMonth ?? autoBill)}
+              moved={billMonth !== null && billMonth !== autoBill}
+              onShift={(step) => {
+                const next = shiftMonth(billMonth ?? autoBill, step);
+                setBillMonth(next === autoBill ? null : next);
+              }}
+              canShift={(step) => Math.abs(monthsApart(shiftMonth(billMonth ?? autoBill, step), autoBill)) <= 2}
+              onReset={() => setBillMonth(null)}
             />
           )}
 
@@ -522,5 +564,61 @@ export function ExpenseFormSheet({
         </div>
       </form>
     </BottomSheet>
+  );
+}
+
+function monthsApart(a: Month, b: Month): number {
+  const index = (month: Month) => Number(month.slice(0, 4)) * 12 + Number(month.slice(5, 7));
+  return index(a) - index(b);
+}
+
+/** "Vai para a fatura que vence em seg, 30/11" with ‹ › to put the purchase on another bill. */
+function BillChooser({
+  due,
+  moved,
+  onShift,
+  canShift,
+  onReset,
+}: {
+  due: string;
+  moved: boolean;
+  onShift: (step: number) => void;
+  canShift: (step: number) => boolean;
+  onReset: () => void;
+}) {
+  return (
+    <div className="bg-background flex flex-col gap-1 rounded-xl px-3 py-2" data-tour="cartao-qual-fatura">
+      <div className="flex items-center gap-1">
+        <button
+          type="button"
+          onClick={() => onShift(-1)}
+          disabled={!canShift(-1)}
+          aria-label="Fatura anterior"
+          className="text-foreground flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-xl disabled:opacity-30"
+        >
+          ‹
+        </button>
+        <p className="text-foreground min-w-0 flex-1 text-center text-sm">
+          Vai para a fatura que vence em <strong className="font-semibold">{formatWeekdayDayMonth(due)}</strong>
+        </p>
+        <button
+          type="button"
+          onClick={() => onShift(1)}
+          disabled={!canShift(1)}
+          aria-label="Próxima fatura"
+          className="text-foreground flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-xl disabled:opacity-30"
+        >
+          ›
+        </button>
+      </div>
+      {moved && (
+        <p className="text-muted text-center text-xs">
+          Trocada à mão.{' '}
+          <button type="button" onClick={onReset} className="text-primary font-semibold">
+            Voltar para a da data
+          </button>
+        </p>
+      )}
+    </div>
   );
 }

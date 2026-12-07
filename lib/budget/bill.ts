@@ -1,28 +1,37 @@
-import { UNASSIGNED_CARD_ID, type CardBillTotal } from './cards';
+import { cardBillMonth, openBillMonth, UNASSIGNED_CARD_ID, type CardBillTotal } from './cards';
+import { shiftMonth } from './date';
 import { installmentAmount, installmentDueDates, isActiveCharge } from './installments';
 import { round2, sum } from './money';
-import type { Expense, InstallmentPlan, Month } from './types';
+import type { CreditCard, Expense, InstallmentPlan, Month } from './types';
 
 /**
  * What a bill is worth — which is **not** the same thing as what was spent.
  *
- * - **Fatura**: what the bank charges in a competence. It is always the instalment, whatever the
- *   plan does to the budget; a purchase in 1× is simply the case of a single instalment.
- * - **Orçamento**: what eats into a category, which is the expense line (see `calculations.ts`).
+ * - **Fatura**: what the bank charges, bill by bill, each bill named by the month it is due. It is
+ *   always the instalment, whatever the plan does to the budget; a purchase in 1× is simply the
+ *   case of a single instalment.
+ * - **Orçamento**: what eats into a category, which is the expense line, in the month it was made
+ *   (see `calculations.ts`).
  *
  * ```
- * fatura(cartão, competência) =
- *     Σ expense lines of that competence on that card that did not come from a plan
- *   + Σ expense lines that are one instalment (the line's amount, so a hand-edited month counts
- *       as the person left it)
- *   + Σ charges of that competence that have no line yet (a month nobody opened, or an
- *       "à vista" plan, which never creates instalment lines)
+ * fatura(cartão, mês do vencimento) =
+ *     Σ card purchases that are not instalments, on the bill their date (or the person) put them on
+ *   + Σ expense lines that are one instalment, on the bill of their charge (the line's amount, so a
+ *       hand-edited month counts as the person left it)
+ *   + Σ charges of that bill that have no line yet (a month nobody opened, or an "à vista" plan,
+ *       which never creates instalment lines)
  *   − the single expense of an "à vista" plan (that one is budget, never bill)
  * ```
  *
  * The last two terms are why an "à vista" purchase shows the whole amount in the category of the
  * month it was bought and still arrives on the bill one instalment at a time.
  */
+
+/** A card expense with the month of the budget it is in (where it is edited). */
+export interface BillEntry {
+  month: Month;
+  expense: Expense;
+}
 
 /** The key of one charge of a plan: what says whether it already has an expense line. */
 export function chargeKey(planId: string, number: number): string {
@@ -52,7 +61,7 @@ export function isBillExpense(
 }
 
 /**
- * Which bill an expense belongs to. An instalment line with no card of its own inherits the
+ * Which card's bill an expense belongs to. An instalment line with no card of its own inherits the
  * plan's — that is what takes old instalments out of "Não informado" without touching them.
  */
 export function billCardIdOf(expense: Expense, plans: Map<string, InstallmentPlan>): string {
@@ -63,6 +72,38 @@ export function billCardIdOf(expense: Expense, plans: Map<string, InstallmentPla
 
 export function plansById(plans: InstallmentPlan[]): Map<string, InstallmentPlan> {
   return new Map(plans.map((plan) => [plan.id, plan]));
+}
+
+/**
+ * The bill charge `number` of a plan is on: the month of its date (the due day of that bill), plus
+ * the plan's `billOffset` for the older purchases that keep the bills they were on.
+ */
+export function chargeBillMonth(plan: Pick<InstallmentPlan, 'firstDebitDate' | 'billOffset'>, number: number): Month {
+  const [date] = installmentDueDates({ firstDebitDate: plan.firstDebitDate, count: number }).slice(-1);
+  return shiftMonth(date.slice(0, 7), plan.billOffset ?? 0);
+}
+
+/**
+ * The bill of one card expense: its card (or "Não informado") and the month that bill is due.
+ * Null when the expense is on no bill (not on the card, or the single expense of an "à vista"
+ * plan). An instalment line is on the bill of its charge; any other purchase on the bill the
+ * person put it on, or else on the one its date and its card's days give. "Não informado" is named
+ * by the month of its purchases.
+ */
+export function expenseBill(
+  { month, expense }: BillEntry,
+  plans: Map<string, InstallmentPlan>,
+  cards: Map<string, CreditCard>,
+): { cardId: string; month: Month } | null {
+  if (!isBillExpense(expense)) return null;
+  const cardId = billCardIdOf(expense, plans);
+  const plan = expense.installmentId ? plans.get(expense.installmentId) : undefined;
+  if (plan && expense.installmentNumber !== undefined && expense.installmentNumber >= 1) {
+    return { cardId, month: chargeBillMonth(plan, expense.installmentNumber) };
+  }
+  const card = cards.get(cardId);
+  if (!card) return { cardId, month };
+  return { cardId, month: expense.billMonth ?? cardBillMonth(card, expense.date) };
 }
 
 /** The charges that already have an expense line, by `chargeKey`. */
@@ -81,6 +122,7 @@ export interface PlannedCharge {
   /** 1-based position in the plan. */
   number: number;
   dueDate: string;
+  /** The bill it is on, by the month that bill is due. */
   month: Month;
   cardId: string;
   amount: number;
@@ -101,7 +143,7 @@ export function plannedCharges(plans: InstallmentPlan[]): PlannedCharge[] {
         plan,
         number: index + 1,
         dueDate,
-        month: dueDate.slice(0, 7),
+        month: shiftMonth(dueDate.slice(0, 7), plan.billOffset ?? 0),
         cardId: plan.cardId ?? UNASSIGNED_CARD_ID,
         amount,
       });
@@ -127,48 +169,64 @@ export interface BillLine {
   installmentId?: string;
   installmentNumber?: number;
   installmentCount?: number;
+  /** The day of the purchase, for an instalment bought another day. */
+  purchaseDate?: string;
   /** No expense row exists for this charge (a month nobody opened, or an "à vista" plan). */
   virtual: boolean;
   /** The expense behind the line, for editing it; absent when `virtual`. */
   expense?: Expense;
+  /** The month of the budget the expense is in (where it is edited); absent when `virtual`. */
+  budgetMonth?: Month;
 }
 
 /**
- * Everything the bill of `month` is made of: the card expenses of that competence (the single
- * expense of an "à vista" plan aside) plus the charges of that competence that have no line.
+ * Everything the bill due in `month` is made of, for every card: the card expenses on it (the
+ * single expense of an "à vista" plan aside), wherever in the budget they are, plus the charges of
+ * that bill that have no line.
  */
 export function billLines({
-  expenses,
+  entries,
   plans,
+  cards,
   month,
   launched,
 }: {
-  expenses: Expense[];
+  entries: BillEntry[];
   plans: InstallmentPlan[];
+  cards: CreditCard[];
   month: Month;
-  /** Charges that already have a line anywhere; defaults to the ones among `expenses`. */
+  /** Charges that already have a line anywhere; defaults to the ones among `entries`. */
   launched?: ReadonlySet<string>;
 }): BillLine[] {
   const byId = plansById(plans);
-  const already = launched ?? launchedCharges(expenses);
+  const cardsById = new Map(cards.map((card) => [card.id, card]));
+  const already = launched ?? launchedCharges(entries.map((entry) => entry.expense));
 
-  const lines: BillLine[] = expenses.filter(isBillExpense).map((expense) => ({
-    id: expense.id,
-    description: expense.description,
-    date: expense.date,
-    amount: expense.amount,
-    cardId: billCardIdOf(expense, byId),
-    ...(expense.installmentId ? { installmentId: expense.installmentId } : {}),
-    ...(expense.installmentNumber !== undefined ? { installmentNumber: expense.installmentNumber } : {}),
-    ...(expense.installmentId && byId.get(expense.installmentId)
-      ? { installmentCount: byId.get(expense.installmentId)!.count }
-      : {}),
-    virtual: false,
-    expense,
-  }));
+  const lines: BillLine[] = [];
+  for (const entry of entries) {
+    const bill = expenseBill(entry, byId, cardsById);
+    if (!bill || bill.month !== month) continue;
+    const { expense } = entry;
+    const plan = expense.installmentId ? byId.get(expense.installmentId) : undefined;
+    lines.push({
+      id: expense.id,
+      description: expense.description,
+      date: expense.date,
+      amount: expense.amount,
+      cardId: bill.cardId,
+      ...(expense.installmentId ? { installmentId: expense.installmentId } : {}),
+      ...(expense.installmentNumber !== undefined ? { installmentNumber: expense.installmentNumber } : {}),
+      ...(plan ? { installmentCount: plan.count } : {}),
+      ...(expense.purchaseDate && expense.purchaseDate !== expense.date ? { purchaseDate: expense.purchaseDate } : {}),
+      virtual: false,
+      expense,
+      budgetMonth: entry.month,
+    });
+  }
 
   for (const charge of pendingCharges(plans, already)) {
     if (charge.month !== month) continue;
+    const purchaseDate = charge.plan.purchaseDate;
     lines.push({
       id: chargeKey(charge.plan.id, charge.number),
       description: `${charge.plan.name} ${charge.number}/${charge.plan.count}`,
@@ -178,11 +236,15 @@ export function billLines({
       installmentId: charge.plan.id,
       installmentNumber: charge.number,
       installmentCount: charge.plan.count,
+      ...(purchaseDate && purchaseDate !== charge.dueDate ? { purchaseDate } : {}),
       virtual: true,
     });
   }
 
-  return lines.sort((a, b) => a.date.localeCompare(b.date) || a.description.localeCompare(b.description, 'pt-BR'));
+  const dayOf = (line: BillLine) => line.purchaseDate ?? line.date;
+  return lines.sort(
+    (a, b) => dayOf(a).localeCompare(dayOf(b)) || a.description.localeCompare(b.description, 'pt-BR'),
+  );
 }
 
 export function billLinesTotal(lines: BillLine[]): number {
@@ -198,36 +260,63 @@ export function billComposition(lines: BillLine[]): { purchases: number; install
 }
 
 /**
- * What every bill is worth, from the expense lines already grouped by (competence, card) and the
- * charges that have no line. This is the server's half of the same math the screens do line by
- * line with `billLines`.
+ * What every bill is worth: the card expenses grouped by the bill each is on, plus the charges
+ * that have no line. This is the server's half of the same math the screen does line by line
+ * with `billLines`.
  */
-export function billTotals(lineTotals: CardBillTotal[], charges: PlannedCharge[]): CardBillTotal[] {
-  const byKey = new Map<string, CardBillTotal>();
+export function billTotalsOf({
+  entries,
+  plans,
+  cards,
+  launched,
+}: {
+  entries: BillEntry[];
+  plans: InstallmentPlan[];
+  cards: CreditCard[];
+  launched?: ReadonlySet<string>;
+}): CardBillTotal[] {
+  const byId = plansById(plans);
+  const cardsById = new Map(cards.map((card) => [card.id, card]));
+  const totals = new Map<string, CardBillTotal>();
   const add = (month: Month, cardId: string, amount: number) => {
     const key = `${cardId}:${month}`;
-    const found = byKey.get(key);
+    const found = totals.get(key);
     if (found) found.total = round2(found.total + amount);
-    else byKey.set(key, { month, cardId, total: round2(amount) });
+    else totals.set(key, { month, cardId, total: round2(amount) });
   };
-  for (const row of lineTotals) add(row.month, row.cardId, row.total);
-  for (const charge of charges) add(charge.month, charge.cardId, charge.amount);
-  return [...byKey.values()];
+  for (const entry of entries) {
+    const bill = expenseBill(entry, byId, cardsById);
+    if (bill) add(bill.month, bill.cardId, entry.expense.amount);
+  }
+  const already = launched ?? launchedCharges(entries.map((entry) => entry.expense));
+  for (const charge of pendingCharges(plans, already)) add(charge.month, charge.cardId, charge.amount);
+  return [...totals.values()];
 }
 
 /**
- * What a card's instalments will still bring after the current competence — the part of the
- * limit that is already spoken for but has not reached a bill yet.
+ * Where the bills still being formed end, card by card: the open bill of each card (the month of
+ * this purchase's bill if made today); "Não informado", the current month.
+ */
+export function openBillMonthOf(cards: CreditCard[], today: string): (cardId: string) => Month {
+  const byId = new Map(cards.map((card) => [card.id, card]));
+  return (cardId) => openBillMonth(byId.get(cardId), today);
+}
+
+/**
+ * What a card's instalments will still bring after its open bill — the part of the limit that is
+ * already spoken for but has not reached a bill yet. Without `cardId`, every card's.
  */
 export function futureInstallmentTotal(
   plans: InstallmentPlan[],
-  currentMonth: Month,
+  cards: CreditCard[],
+  today: string,
   cardId?: string,
 ): number {
+  const openOf = openBillMonthOf(cards, today);
   return round2(
     sum(
       plannedCharges(plans)
-        .filter((charge) => charge.month > currentMonth)
+        .filter((charge) => charge.month > openOf(charge.cardId))
         .filter((charge) => cardId === undefined || charge.cardId === cardId)
         .map((charge) => charge.amount),
     ),

@@ -33,6 +33,7 @@ export async function register() {
     { runModulesAlwaysOnMigration },
     { runCarryOnCloseMigration },
     { runFixedTopicsMigration },
+    { runCardBillByDueMigration },
     { syncModules },
   ] = await Promise.all([
     import('./lib/server/scheduler'),
@@ -44,6 +45,7 @@ export async function register() {
     import('./lib/server/modulesAlwaysOnMigration'),
     import('./lib/server/carryOnCloseMigration'),
     import('./lib/server/fixedTopicsMigration'),
+    import('./lib/server/cardBillByDueMigration'),
     import('./lib/server/adminRepository'),
   ]);
 
@@ -88,6 +90,12 @@ export async function register() {
     await runFixedTopicsMigration(getDb());
   } catch (err) {
     console.error('[categorias] falha ao deixar só as quatro categorias:', err);
+  }
+
+  try {
+    await runCardBillByDueMigration(getDb());
+  } catch (err) {
+    console.error('[cartão] falha ao nomear as faturas pelo vencimento:', err);
   }
 
   // Every start: each account's modules as its access says (all, but the restricted ones it may

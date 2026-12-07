@@ -69,8 +69,8 @@ describe('parcelas já pagas antes do cadastro', () => {
   });
 
   it('só conta como dívida o que ainda vai ser cobrado', () => {
-    expect(installmentDebt([started], '2026-09')).toBe(-600);
-    expect(futureInstallmentTotal([started], '2026-09', CARD)).toBe(600);
+    expect(installmentDebt([started], () => '2026-09')).toBe(-600);
+    expect(futureInstallmentTotal([started], [], '2026-09-15', CARD)).toBe(600);
   });
 });
 
@@ -97,7 +97,7 @@ describe('adiantar parcelas', () => {
     expect(after.advancedCount).toBe(3);
     expect(remainingInstallments(after, TODAY)).toBe(9);
     expect(installmentEndDate(after)).toBe('2027-06-10');
-    expect(installmentDebt([after], '2026-09')).toBe(-900);
+    expect(installmentDebt([after], () => '2026-09')).toBe(-900);
   });
 
   it('quita a compra quando adianta tudo o que falta', () => {
@@ -134,7 +134,7 @@ describe('adiantar parcelas', () => {
 
   it('a parcela adiantada sai da fatura do mês em que ia cair', () => {
     const after = advancedPlanOf(plan({ firstDebitDate: '2026-09-10', count: 3 }), 2);
-    const lines = billLines({ expenses: [], plans: [after], month: '2026-10' });
+    const lines = billLines({ entries: [], plans: [after], cards: [], month: '2026-10' });
     expect(lines).toEqual([]);
   });
 });

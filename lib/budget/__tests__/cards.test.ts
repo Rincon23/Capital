@@ -1,7 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import {
+  billClosingDate,
   billDueDate,
   billNoticeDays,
+  billPurchaseWindow,
+  billStateLabel,
+  billStatusOf,
+  cardBillMonth,
+  cardBillOf,
   cardBills,
   cardLimitUse,
   DEFAULT_CARD_SETTINGS,
@@ -10,7 +16,9 @@ import {
   nextBankingDay,
   nextBillToPay,
   nextChargeDate,
+  formatWeekdayDayMonth,
   nominalDueDate,
+  openBillMonth,
   openBills,
   openCardDebt,
   UNASSIGNED_CARD_ID,
@@ -32,25 +40,22 @@ function card(overrides: Partial<CreditCard> = {}): CreditCard {
 }
 
 describe('vencimento da fatura', () => {
-  it('vence no mês seguinte à competência, por padrão', () => {
-    expect(nominalDueDate(card(), '2026-09')).toBe('2026-10-10');
+  it('a fatura leva o nome do mês em que vence', () => {
+    expect(nominalDueDate(card(), '2026-10')).toBe('2026-10-10');
     // 10/10/2026 cai num sábado, então a fatura é paga na segunda.
-    expect(billDueDate(card(), '2026-09')).toBe('2026-10-12');
-    expect(billDueDate(card(), '2026-10')).toBe('2026-11-10');
-  });
-
-  it('pode vencer no mesmo mês da competência', () => {
-    expect(nominalDueDate(card({ dueMonth: 'same' }), '2026-09')).toBe('2026-09-10');
+    expect(billDueDate(card(), '2026-10')).toBe('2026-10-12');
+    expect(billDueDate(card(), '2026-11')).toBe('2026-11-10');
+    expect(formatWeekdayDayMonth('2026-10-12')).toBe('seg, 12/10');
   });
 
   it('usa o último dia quando o mês não tem o dia escolhido', () => {
-    expect(nominalDueDate(card({ dueDay: 31 }), '2026-01')).toBe('2026-02-28');
+    expect(nominalDueDate(card({ dueDay: 31 }), '2026-02')).toBe('2026-02-28');
   });
 
   it('vencimento no sábado vai para a segunda', () => {
     // 2026-08-01 é um sábado.
     expect(nextBankingDay('2026-08-01')).toBe('2026-08-03');
-    expect(billDueDate(card({ dueDay: 1 }), '2026-07')).toBe('2026-08-03');
+    expect(billDueDate(card({ dueDay: 1 }), '2026-08')).toBe('2026-08-03');
   });
 
   it('vencimento no domingo vai para a segunda', () => {
@@ -63,15 +68,15 @@ describe('vencimento da fatura', () => {
     expect(nextBankingDay('2026-08-07')).toBe('2026-08-07');
   });
 
-  it('o adiamento pode atravessar o mês sem mudar a competência da fatura', () => {
-    // 2026-05-31 é um domingo: a fatura de abril passa a ser paga em 01/06.
+  it('o adiamento pode atravessar o mês sem mudar o nome da fatura', () => {
+    // 2026-05-31 é um domingo: a fatura de maio passa a ser paga em 01/06.
     const bills = cardBills(
       [card({ dueDay: 31 })],
-      [{ month: '2026-04', cardId: 'nubank', total: 500 }],
+      [{ month: '2026-05', cardId: 'nubank', total: 500 }],
       [],
       '2026-05-20',
     );
-    expect(bills[0].month).toBe('2026-04');
+    expect(bills[0].month).toBe('2026-05');
     expect(bills[0].postponedFrom).toBe('2026-05-31');
     expect(bills[0].dueDate).toBe('2026-06-01');
   });
@@ -135,19 +140,80 @@ describe('fatura "Não informado"', () => {
   });
 });
 
-describe('competência futura', () => {
-  it('não é fatura em aberto: é o que já está comprometido adiante', () => {
+describe('a fatura de cada compra', () => {
+  it('sem o fechamento, segue a regra antiga do cartão', () => {
+    expect(cardBillMonth(card(), '2026-09-28')).toBe('2026-10');
+    expect(cardBillMonth(card({ dueMonth: 'same' }), '2026-09-28')).toBe('2026-09');
+    expect(cardBillMonth(null, '2026-09-28')).toBe('2026-09');
+    // Sem fechamento, as compras do mês todo são da fatura; a última delas, no último dia.
+    expect(billClosingDate(card(), '2026-10')).toBe('2026-09-30');
+  });
+
+  it('fecha antes do vencimento, no mesmo mês: até o fechamento, a deste mês', () => {
+    // Fecha dia 23, vence dia 30.
+    const c = card({ closingDay: 23, dueDay: 30 });
+    expect(cardBillMonth(c, '2026-11-23')).toBe('2026-11');
+    expect(cardBillMonth(c, '2026-11-24')).toBe('2026-12');
+    expect(billClosingDate(c, '2026-11')).toBe('2026-11-23');
+    expect(billPurchaseWindow(c, '2026-11')).toEqual({ from: '2026-10-24', to: '2026-11-23' });
+  });
+
+  it('fecha no mês anterior ao vencimento: a compra vai para a fatura do mês seguinte', () => {
+    // Fecha dia 28, vence dia 5: o que o dono via como "vence no fim do mês anterior".
+    const c = card({ closingDay: 28, dueDay: 5 });
+    expect(cardBillMonth(c, '2026-11-28')).toBe('2026-12');
+    expect(cardBillMonth(c, '2026-11-29')).toBe('2027-01');
+    expect(billClosingDate(c, '2026-12')).toBe('2026-11-28');
+    expect(nextChargeDate(c, '2026-11-29')).toBe('2027-01-05');
+  });
+
+  it('o fechamento no dia 31 vira o último dia dos meses mais curtos', () => {
+    const c = card({ closingDay: 31, dueDay: 8 });
+    expect(billClosingDate(c, '2026-03')).toBe('2026-02-28');
+    expect(cardBillMonth(c, '2026-02-28')).toBe('2026-03');
+  });
+
+  it('a fatura aberta é a da compra feita hoje', () => {
+    expect(openBillMonth(card({ closingDay: 3 }), '2026-09-15')).toBe('2026-10');
+    expect(openBillMonth(undefined, '2026-09-15')).toBe('2026-09');
+  });
+});
+
+describe('o selo de cada fatura', () => {
+  it('Paga, Próxima, Atrasada, Aberta e Fechada', () => {
+    expect(billStatusOf({ month: '2026-09', paid: true, daysUntilDue: -3 }, '2026-10')).toBe('paid');
+    expect(billStatusOf({ month: '2026-11', paid: false, daysUntilDue: 40 }, '2026-10')).toBe('next');
+    expect(billStatusOf({ month: '2026-09', paid: false, daysUntilDue: -1 }, '2026-10')).toBe('late');
+    expect(billStatusOf({ month: '2026-10', paid: false, daysUntilDue: 20 }, '2026-10')).toBe('open');
+    expect(billStatusOf({ month: '2026-09', paid: false, daysUntilDue: 2 }, '2026-10')).toBe('closed');
+  });
+
+  it('a fatura vazia ainda tem os dias e o selo do cartão', () => {
+    const c = card({ closingDay: 23, dueDay: 30 });
+    const bill = cardBillOf([c], [], 'nubank', '2026-11', '2026-11-10');
+    expect(bill).toMatchObject({ total: 0, status: 'open', dueDate: '2026-11-30', closingDate: '2026-11-23' });
+    expect(billStateLabel(bill)).toBe('fecha em 23/11');
+    const closed = cardBillOf([c], [], 'nubank', '2026-11', '2026-11-25');
+    expect(closed.status).toBe('closed');
+    expect(billStateLabel(closed)).toBe('fechada');
+  });
+});
+
+describe('fatura depois da aberta', () => {
+  it('não é fatura a pagar: é o que já está comprometido adiante', () => {
+    // Hoje, 15/09, num cartão sem fechamento que vence no mês seguinte: a aberta vence em outubro.
     const bills = cardBills(
       [card()],
       [
-        { month: '2026-09', cardId: 'nubank', total: 200 },
-        { month: '2026-11', cardId: 'nubank', total: 80 },
+        { month: '2026-10', cardId: 'nubank', total: 200 },
+        { month: '2026-12', cardId: 'nubank', total: 80 },
       ],
       [],
       '2026-09-15',
     );
-    expect(bills.find((bill) => bill.month === '2026-11')?.future).toBe(true);
-    expect(openBills(bills).map((bill) => bill.month)).toEqual(['2026-09']);
+    expect(bills.find((bill) => bill.month === '2026-12')?.future).toBe(true);
+    expect(bills.find((bill) => bill.month === '2026-12')?.status).toBe('next');
+    expect(openBills(bills).map((bill) => bill.month)).toEqual(['2026-10']);
     expect(openCardDebt(bills)).toBe(-200);
   });
 });
@@ -170,18 +236,19 @@ describe('limite do cartão', () => {
 });
 
 describe('próxima cobrança do cartão', () => {
-  it('é o dia do cartão nesta competência enquanto ele não passou', () => {
-    // Vence dia 10 do mês seguinte: a cobrança de setembro é 10/10.
+  it('é o vencimento da fatura em que a compra cai', () => {
+    // Vence dia 10 do mês seguinte: a compra de 15/09 é cobrada em 10/10.
     expect(nextChargeDate(card(), '2026-09-15')).toBe('2026-10-10');
   });
 
-  it('pula para a competência seguinte quando o dia já passou', () => {
+  it('nunca antes da compra, mesmo num cartão "no mesmo mês" sem fechamento', () => {
     expect(nextChargeDate(card({ dueMonth: 'same' }), '2026-09-15')).toBe('2026-10-10');
   });
 });
 
 describe('fatura de cartão cadastrado', () => {
-  const totals = [{ month: '2026-09', cardId: 'nubank', total: 1200 }];
+  // A fatura que vence em outubro (10/10 é sábado: paga em 12/10).
+  const totals = [{ month: '2026-10', cardId: 'nubank', total: 1200 }];
 
   it('continua em aberto depois do vencimento, até marcar como paga', () => {
     const bills = cardBills([card()], totals, [], '2026-10-15');
@@ -194,7 +261,7 @@ describe('fatura de cartão cadastrado', () => {
 
   it('sai da dívida quando é marcada como paga', () => {
     const payments: CardBillPayment[] = [
-      { cardId: 'nubank', month: '2026-09', amount: 1200, paidAt: '2026-10-09T12:00:00Z' },
+      { cardId: 'nubank', month: '2026-10', amount: 1200, paidAt: '2026-10-09T12:00:00Z' },
     ];
     const bills = cardBills([card()], totals, payments, '2026-10-15');
     expect(bills[0].paid).toBe(true);
@@ -206,15 +273,15 @@ describe('fatura de cartão cadastrado', () => {
     const bills = cardBills(
       [card()],
       [
-        { month: '2026-08', cardId: 'nubank', total: 800 },
-        { month: '2026-09', cardId: 'nubank', total: 1200 },
+        { month: '2026-09', cardId: 'nubank', total: 800 },
+        { month: '2026-10', cardId: 'nubank', total: 1200 },
       ],
       [],
       '2026-10-05',
     );
-    expect(bills.map((bill) => bill.month)).toEqual(['2026-08', '2026-09']);
+    expect(bills.map((bill) => bill.month)).toEqual(['2026-09', '2026-10']);
     expect(openCardDebt(bills)).toBe(-2000);
-    expect(nextBillToPay(bills)?.month).toBe('2026-08');
+    expect(nextBillToPay(bills)?.month).toBe('2026-09');
   });
 
   it('não mostra fatura zerada', () => {
@@ -225,7 +292,7 @@ describe('fatura de cartão cadastrado', () => {
 describe('dias de aviso', () => {
   it('conta o aviso antecipado a partir do vencimento já adiado', () => {
     // 2026-08-01 (sábado) vira 2026-08-03; "1 dia antes" é o domingo 02.
-    const days = billNoticeDays(card({ dueDay: 1, notifyBeforeDays: 1 }), '2026-07', DEFAULT_CARD_SETTINGS);
+    const days = billNoticeDays(card({ dueDay: 1, notifyBeforeDays: 1 }), '2026-08', DEFAULT_CARD_SETTINGS);
     expect(days.due).toBe('2026-08-03');
     expect(days.advance).toBe('2026-08-02');
     expect(days.late[0]).toBe('2026-08-04');

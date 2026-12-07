@@ -4,7 +4,7 @@ import {
   currentMonthKey,
   formatBRL,
   formatDayMonth,
-  formatMonthShort,
+  nextBillToPay,
   openBills,
   recurringChecklist,
 } from '@/lib/budget';
@@ -53,17 +53,14 @@ export function RecurringHomeTile() {
 }
 
 /**
- * Cartão: the bill of the current competence, when it is due, and how much of the months ahead
- * is already committed to instalments.
+ * Cartão: the next bill to pay (one card's, never two added together), how many are waiting or
+ * late, and how much of the months ahead is already committed to instalments.
  */
 export function CardHomeCard() {
   const { snapshot, error } = useWallet();
-  const month = currentMonthKey();
-  const bills = snapshot ? snapshot.bills.filter((bill) => bill.month === month) : [];
-  const total = bills.reduce((sum, bill) => sum + bill.total, 0);
   const open = snapshot ? openBills(snapshot.bills) : [];
   const late = open.filter((bill) => bill.daysUntilDue !== null && bill.daysUntilDue < 0).length;
-  const next = open.find((bill) => bill.dueDate !== null);
+  const next = snapshot ? nextBillToPay(snapshot.bills) : null;
   const ahead = snapshot ? Math.abs(snapshot.cash.report.installmentDebt) : 0;
 
   if (error && !snapshot) {
@@ -78,21 +75,23 @@ export function CardHomeCard() {
     <HomeCard module="card" href="/cartao">
       <div className="grid grid-cols-2 gap-2">
         <Stat
-          label={`Fatura de ${formatMonthShort(month)}`}
-          value={snapshot ? formatBRL(total) : null}
-          tone={late > 0 ? 'danger' : undefined}
+          label={
+            next
+              ? `${next.cardName}${next.dueDate ? ` · vence ${formatDayMonth(next.dueDate)}` : ''}`
+              : 'Próxima fatura'
+          }
+          value={snapshot ? (next ? formatBRL(next.total) : 'tudo pago') : null}
+          tone={next && next.daysUntilDue !== null && next.daysUntilDue < 0 ? 'danger' : undefined}
         />
         <Stat
-          label={late > 0 ? 'Atrasadas' : next ? 'Próximo vencimento' : 'Faturas em aberto'}
+          label={late > 0 ? 'Atrasadas' : 'Faturas a pagar'}
           value={
             snapshot
               ? late > 0
                 ? plural(late, 'fatura', 'faturas')
-                : next
-                  ? formatDayMonth(next.dueDate as string)
-                  : open.length > 0
-                    ? formatBRL(open.reduce((sum, bill) => sum + bill.total, 0))
-                    : 'tudo pago'
+                : open.length > 0
+                  ? plural(open.length, 'fatura', 'faturas')
+                  : 'nenhuma'
               : null
           }
           tone={late > 0 ? 'danger' : undefined}

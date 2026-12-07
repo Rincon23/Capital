@@ -1,3 +1,4 @@
+import { cardBillMonth, nextChargeDate } from '../../../budget/cards';
 import { nextMonth } from '../../../budget/date';
 import { createId } from '../../../budget/id';
 import { recurringChecklist } from '../../../budget/recurring';
@@ -15,6 +16,7 @@ function card(): CreditCard {
     name: 'Cartão do autoteste',
     dueDay: 10,
     dueMonth: 'next',
+    closingDay: 3,
     notifyEnabled: false,
     notifyBeforeDays: 0,
     isDefault: true,
@@ -25,11 +27,13 @@ function card(): CreditCard {
 export const cardChecks: SelfCheck[] = [
   {
     id: 'card.bill',
-    name: 'Fatura soma compras e parcelas, e sai da dívida quando paga',
+    name: 'Fatura soma compras e parcelas pelo fechamento, e sai da dívida quando paga',
     run: ({ scratch }) =>
       scratch(async ({ budget, wallet, month, today }) => {
+        // Fecha dia 3, vence dia 10: the bill of a purchase made today, named by its due month.
         const gold = card();
         await wallet.saveCard(gold);
+        const open = cardBillMonth(gold, today);
         await budget.saveExpense(month, {
           id: createId(),
           categoryKind: 'fixedCost',
@@ -39,30 +43,50 @@ export const cardChecks: SelfCheck[] = [
           singleInstallmentCard: true,
           cardId: gold.id,
         });
-        // 3 × R$ 100, the first in this month's bill.
+        // 3 × R$ 100 bought today: the first charge on the same bill as the purchase in 1×.
         await wallet.saveInstallment({
           id: createId(),
           name: 'Fone',
           categoryKind: 'fixedCost',
-          firstDebitDate: `${month}-01`,
+          purchaseDate: today,
+          firstDebitDate: nextChargeDate(gold, today),
           count: 3,
           totalAmount: 300,
           accounting: 'installment',
           cardId: gold.id,
         });
+        // One moved by hand to the next bill ("Vai para a fatura que vence em …").
+        await budget.saveExpense(month, {
+          id: createId(),
+          categoryKind: 'fixedCost',
+          description: 'Mercado',
+          amount: 50,
+          date: today,
+          singleInstallmentCard: true,
+          cardId: gold.id,
+          billMonth: nextMonth(open),
+        });
 
         const snapshot = await wallet.getSnapshot();
         const bill = (target: string) =>
           snapshot.bills.find((item) => item.cardId === gold.id && item.month === target);
-        expectEqual(bill(month)?.total, 300, 'Fatura deste mês (compra + 1ª parcela)');
-        expectEqual(bill(nextMonth(month))?.total, 100, 'Fatura do mês que vem (2ª parcela)');
-        // The Reserva keeps debts as negative amounts.
+        expectEqual(bill(open)?.total, 300, 'Fatura aberta (compra + 1ª parcela, no mesmo vencimento)');
+        expectEqual(bill(open)?.status, 'open', 'Selo da fatura aberta');
+        expectEqual(bill(nextMonth(open))?.total, 150, 'Fatura seguinte (2ª parcela + compra trocada)');
+        expectEqual(bill(nextMonth(open))?.status, 'next', 'Selo da fatura seguinte');
+        const lines = await wallet.getBillLines(open);
+        expectEqual(
+          lines.filter((line) => line.cardId === gold.id).length,
+          2,
+          'Linhas da fatura aberta (compra e 1ª parcela)',
+        );
+        // The Reserva keeps debts as negative amounts: the bills after the open one are not debt yet.
         expectEqual(Math.abs(snapshot.cash.report.installmentDebt), 200, 'Parcelas que ainda vêm');
 
         const debt = Math.abs(snapshot.cash.report.cardDebt);
-        await wallet.payBill({ cardId: gold.id, month });
+        await wallet.payBill({ cardId: gold.id, month: open });
         const after = await wallet.getSnapshot();
-        const paid = after.bills.find((item) => item.cardId === gold.id && item.month === month);
+        const paid = after.bills.find((item) => item.cardId === gold.id && item.month === open);
         expect(paid?.paid, '"Fatura paga" não marcou a fatura como paga.');
         expectEqual(
           Math.abs(after.cash.report.cardDebt),

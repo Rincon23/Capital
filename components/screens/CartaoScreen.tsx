@@ -4,31 +4,42 @@ import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { TriangleAlert } from 'lucide-react';
 import {
+  BILL_STATUS_LABELS,
   billComposition,
+  billDueDate,
   billKey,
-  billLines,
   billLinesTotal,
   billStateLabel,
+  cardBillMonth,
+  cardBillOf,
   cardLimitUse,
+  cardNameOf,
   computeProgressState,
   currentMonthKey,
+  daysBetween,
   formatBRL,
   formatDayMonth,
   formatMonthLabel,
+  formatMonthName,
   formatMonthShort,
+  formatWeekdayDayMonth,
   futureInstallmentTotal,
   installmentAmount,
   installmentEndDate,
   isInstallmentFinished,
   nextMonth,
+  openBillMonth,
+  openBillMonthOf,
   openBills,
   plannedCharges,
   previousMonth,
   remainingInstallments,
+  shiftMonth,
   isUnassignedCard,
   UNASSIGNED_CARD_ID,
   UNASSIGNED_CARD_LABEL,
   type BillLine,
+  type BillStatus,
   type BudgetSettings,
   type CardBill,
   type CardSettings,
@@ -36,13 +47,11 @@ import {
   type Expense,
   type InstallmentPlan,
   type Month,
-  type MonthData,
   type SpecialCategoryLabels,
   type TopicConfig,
 } from '@/lib/budget';
-import { formatAgo, reviewMonths, type BankCardDebt, type BankReviewCounts } from '@/lib/banks';
+import { formatAgo, type BankBillCheck, type BankCardDebt, type BillMissing } from '@/lib/banks';
 import { isModuleOn, mayUseModule } from '@/lib/modules';
-import { zonedToday } from '@/lib/reminders/time';
 import { banksRepository, budgetRepository, walletRepository } from '@/lib/storage';
 import { AdvanceInstallmentSheet } from '@/components/card/AdvanceInstallmentSheet';
 import { CardFormSheet, notifyBeforeLabel } from '@/components/card/CardFormSheet';
@@ -87,8 +96,8 @@ export function CartaoScreen({ initialTab }: { initialTab?: CardTab }) {
 }
 
 /**
- * The card, all of it, the way a bank app shows it: the bill of one competence at a time, what
- * is already committed in the months ahead, and the cards themselves.
+ * The card, all of it, the way a bank app shows it: the bill of one card at a time (named by the
+ * month it is due), what is already committed in the months ahead, and the cards themselves.
  */
 function Cartao({ initialTab }: { initialTab?: CardTab }) {
   const backHref = useHomeHref();
@@ -97,35 +106,33 @@ function Cartao({ initialTab }: { initialTab?: CardTab }) {
   const { refresh: refreshCards } = useCards();
   const { showToast } = useToast();
   const [tab, setTab] = useState<CardTab>(initialTab ?? 'fatura');
-  const [month, setMonth] = useState<Month>(currentMonthKey);
-  const [monthData, setMonthData] = useState<MonthData | null>(null);
+  /** The bill's month (the month it is due); null: the open bill of the card on the screen. */
+  const [month, setMonth] = useState<Month | null>(null);
+  /** The card whose bill is on the screen; null: the default one. */
+  const [selected, setSelected] = useState<string | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [version, setVersion] = useState(0);
 
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect
     if (initialTab) setTab(initialTab);
   }, [initialTab]);
 
-  const loadMonth = useCallback(async () => {
-    try {
-      setMonthData(await budgetRepository.peekMonth(month));
-    } catch {
-      setMonthData(null);
-    }
-  }, [month]);
-
-  useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    void loadMonth();
-  }, [loadMonth]);
-
   const reload = useCallback(async () => {
-    await Promise.all([refresh(), loadMonth(), refreshCards()]);
-  }, [refresh, loadMonth, refreshCards]);
+    await Promise.all([refresh(), refreshCards()]);
+    setVersion((current) => current + 1);
+  }, [refresh, refreshCards]);
 
   if ((loading && !snapshot) || !snapshot || !settings) {
     return <div className="text-muted flex flex-1 items-center justify-center px-4 py-16">Carregando…</div>;
   }
+
+  const cardId =
+    selected ??
+    snapshot.cards.find((card) => card.isDefault)?.id ??
+    snapshot.cards[0]?.id ??
+    UNASSIGNED_CARD_ID;
+  const shownMonth = month ?? openBillMonth(snapshot.cards.find((card) => card.id === cardId), snapshot.today);
 
   async function handleSettings(next: CardSettings) {
     try {
@@ -174,12 +181,18 @@ function Cartao({ initialTab }: { initialTab?: CardTab }) {
       </div>
 
       {tab === 'fatura' && (
-        <MonthSwipe month={month} onMonth={setMonth}>
+        <MonthSwipe
+          month={shownMonth}
+          onMonth={setMonth}
+          ghostLabel={(other) => billTitle(other, snapshot.today)}
+        >
           <BillTab
             snapshot={snapshot}
-            month={month}
+            month={shownMonth}
             onMonth={setMonth}
-            monthData={monthData}
+            cardId={cardId}
+            onCard={setSelected}
+            version={version}
             topics={settings.topics}
             specialCategories={settings.specialCategories}
             reimbursableEnabled={isModuleOn(settings, 'reimbursable')}
@@ -209,11 +222,30 @@ type Snapshot = NonNullable<ReturnType<typeof useWallet>['snapshot']>;
 // Fatura
 // ---------------------------------------------------------------------------
 
+/** "Fatura de novembro", with the year when it is not this one. */
+function billTitle(month: Month, today: string): string {
+  const name = formatMonthName(month).toLowerCase();
+  return month.slice(0, 4) === today.slice(0, 4) ? `Fatura de ${name}` : `Fatura de ${name} de ${month.slice(0, 4)}`;
+}
+
+const STATUS_TONE: Record<BillStatus, string> = {
+  open: 'bg-primary/10 text-primary',
+  closed: 'bg-warning-bg text-warning',
+  late: 'bg-danger-bg text-danger',
+  paid: 'bg-success-bg text-success',
+  next: 'border-border text-muted border',
+};
+
+/** An expense of the bill being edited, with the budget month it is in. */
+type Editing = { expense: Expense; month: Month };
+
 function BillTab({
   snapshot,
   month,
   onMonth,
-  monthData,
+  cardId,
+  onCard,
+  version,
   topics,
   specialCategories,
   reimbursableEnabled,
@@ -223,7 +255,10 @@ function BillTab({
   snapshot: Snapshot;
   month: Month;
   onMonth: (month: Month) => void;
-  monthData: MonthData | null;
+  cardId: string;
+  onCard: (cardId: string) => void;
+  /** Goes up after every change, to read the bill again. */
+  version: number;
   topics: TopicConfig[];
   specialCategories: SpecialCategoryLabels;
   reimbursableEnabled: boolean;
@@ -231,48 +266,52 @@ function BillTab({
   /** "Cadastrar cartão": goes to the Cartões tab. */
   onAddCard: () => void;
 }) {
-  const [selected, setSelected] = useState<string>('all');
-  const [editing, setEditing] = useState<Expense | null>(null);
+  const [loaded, setLoaded] = useState<{ month: Month; version: number; lines: BillLine[] } | null>(null);
+  const [editing, setEditing] = useState<Editing | null>(null);
   /** "Lançar compra no cartão" from an empty bill: a new purchase, saved in today's month. */
   const [adding, setAdding] = useState(false);
   const [installmentEdit, setInstallmentEdit] = useState<InstallmentEditRequest | null>(null);
   const { showToast } = useToast();
   // Inside the MonthSwipe of the Cartão, the ‹ › slide the bill like a swipe does.
   const slide = useMonthSwipe();
+  const today = snapshot.today;
 
-  // Só as linhas do mês que está na tela: trocando de competência, a anterior não pisca aqui.
-  const lines =
-    monthData?.month === month
-      ? billLines({ expenses: monthData.expenses, plans: snapshot.installments, month })
-      : [];
-  const monthBills = snapshot.bills.filter((bill) => bill.month === month);
+  useEffect(() => {
+    let active = true;
+    walletRepository
+      .getBillLines(month)
+      .then((lines) => {
+        if (active) setLoaded({ month, version, lines });
+      })
+      .catch(() => {
+        if (active) setLoaded({ month, version, lines: [] });
+      });
+    return () => {
+      active = false;
+    };
+  }, [month, version]);
+
+  // Só as linhas da fatura que está na tela: trocando de mês, a anterior não pisca aqui.
+  const lines = loaded?.month === month ? loaded.lines : null;
+  const card = snapshot.cards.find((item) => item.id === cardId);
   const hasUnassigned =
-    lines.some((line) => line.cardId === UNASSIGNED_CARD_ID) ||
-    monthBills.some((bill) => bill.cardId === UNASSIGNED_CARD_ID);
+    snapshot.bills.some((bill) => isUnassignedCard(bill.cardId)) ||
+    (lines ?? []).some((line) => isUnassignedCard(line.cardId)) ||
+    isUnassignedCard(cardId);
   const options = [
-    ...snapshot.cards.map((card) => ({ id: card.id, name: card.name })),
+    ...snapshot.cards.map((item) => ({ id: item.id, name: item.name })),
     ...(hasUnassigned ? [{ id: UNASSIGNED_CARD_ID, name: UNASSIGNED_CARD_LABEL }] : []),
   ];
-  const visible = selected === 'all' ? lines : lines.filter((line) => line.cardId === selected);
-  const total = billLinesTotal(visible);
+  const visible = (lines ?? []).filter((line) => line.cardId === cardId);
+  const bill = cardBillOf(snapshot.cards, snapshot.bills, cardId, month, today);
+  const total = lines ? billLinesTotal(visible) : bill.total;
   const composition = billComposition(visible);
-  const bills = selected === 'all' ? monthBills : monthBills.filter((bill) => bill.cardId === selected);
-  // Com um cartão só e nada em "Não informado", "Todos" é esse cartão: o limite aparece sem a
-  // pessoa ter de escolher nada. Com as duas faturas juntas, ele espera o chip do cartão, para
-  // não parecer que o limite vale também para o que está fora dele.
-  const card =
-    selected === 'all'
-      ? snapshot.cards.length === 1 && !hasUnassigned
-        ? snapshot.cards[0]
-        : undefined
-      : snapshot.cards.find((item) => item.id === selected);
 
-  // The cards whose bill is on the screen, and whether some bank checks each (the Bancos module).
-  const shownCards =
-    selected === 'all' ? snapshot.cards : snapshot.cards.filter((item) => item.id === selected);
-  const bank = useBankCounts(month);
-  const unchecked = unlinkedCards(bank, shownCards).length > 0;
-  const bankDebt = bankDebtOf(bank, shownCards);
+  const bank = useBankCard(card ?? null, month, bill.status, version);
+  // "fecha em 23/12", "vence hoje", "atrasada há 3 dias": only when it says more than the badge.
+  const label = billStateLabel(bill);
+  const stateLine =
+    label.toLowerCase() === BILL_STATUS_LABELS[bill.status].toLowerCase() || label === 'em aberto' ? null : label;
 
   function openLine(line: BillLine) {
     if (line.installmentId && (line.virtual || line.installmentNumber === 0)) {
@@ -285,8 +324,25 @@ function BillTab({
         number: line.installmentNumber ?? 1,
         count: line.installmentCount,
       });
-    } else if (line.expense) {
-      setEditing(line.expense);
+    } else if (line.expense && line.budgetMonth) {
+      setEditing({ expense: line.expense, month: line.budgetMonth });
+    }
+  }
+
+  /** "Mover para a de 30/12": the purchase goes to the bill the bank has it on. */
+  async function moveLine(lineId: string, bankDueDate: string) {
+    const line = visible.find((item) => item.id === lineId);
+    if (!card || !line?.expense || !line.budgetMonth) return;
+    const target = billMonthNear(card, bankDueDate);
+    const auto = cardBillMonth(card, line.expense.date);
+    const rest = { ...line.expense };
+    delete rest.billMonth;
+    try {
+      await budgetRepository.saveExpense(line.budgetMonth, target === auto ? rest : { ...rest, billMonth: target });
+      await onChanged();
+      showToast(`Foi para a fatura que vence em ${formatDayMonth(billDueDate(card, target))}.`);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Não foi possível mover. Tente de novo.', 'error');
     }
   }
 
@@ -302,7 +358,7 @@ function BillTab({
           ‹
         </button>
         <span className="flex flex-col items-center">
-          <span className="text-foreground text-lg font-semibold">{formatMonthLabel(month)}</span>
+          <span className="text-foreground text-lg font-semibold">{billTitle(month, today)}</span>
           <MonthSwipeHint month={month} />
         </span>
         <button
@@ -315,36 +371,34 @@ function BillTab({
         </button>
       </div>
 
+      {/* One card at a time: two cards' bills are never added together. */}
       {options.length > 1 && (
-        <div className="flex gap-2 overflow-x-auto px-4" data-no-swipe-nav>
-          <Chip label="Todos" selected={selected === 'all'} onClick={() => setSelected('all')} />
+        <div className="flex gap-2 overflow-x-auto px-4" data-no-swipe-nav data-tour="cartao-qual-cartao">
           {options.map((option) => (
             <Chip
               key={option.id}
               label={option.name}
-              selected={selected === option.id}
-              onClick={() => setSelected(option.id)}
+              selected={cardId === option.id}
+              onClick={() => onCard(option.id)}
             />
           ))}
         </div>
       )}
 
       <section className="border-border bg-card mx-4 flex flex-col gap-3 rounded-2xl border p-4 shadow-sm">
-        <div className="flex items-end justify-between gap-3">
+        <div className="flex items-start justify-between gap-3">
           <div className="min-w-0">
             <p className="text-muted text-sm">
-              {selected === 'all'
-                ? 'Fatura do mês'
-                : `Fatura · ${options.find((o) => o.id === selected)?.name}`}
+              {bill.dueDate
+                ? `vence ${formatWeekdayDayMonth(bill.dueDate)}${
+                    bill.closingDate ? ` · fecha ${formatDayMonth(bill.closingDate)}` : ''
+                  }`
+                : `${UNASSIGNED_CARD_LABEL} · compras de ${formatMonthName(month).toLowerCase()}`}
             </p>
-            <p
-              className={`text-foreground flex items-center gap-2 font-bold tracking-tight tabular-nums ${
-                bankDebt ? 'text-2xl' : 'text-3xl'
-              }`}
-            >
+            <p className="text-foreground flex items-center gap-2 text-3xl font-bold tracking-tight tabular-nums">
               {formatBRL(total)}
               {/* Typed by hand and checked by no bank: it may not be the whole bill. */}
-              {unchecked && (
+              {bank.unlinked && (
                 <TriangleAlert
                   role="img"
                   aria-label="Sem conferir com o banco: o valor pode não bater com a fatura"
@@ -353,54 +407,64 @@ function BillTab({
               )}
             </p>
           </div>
-          {/* Beside it, never instead of it: what the bank says the card owes today. */}
-          {bankDebt && (
-            <div className="min-w-0 text-right">
-              <p className="text-muted text-sm">No banco</p>
-              <p className="text-foreground text-xl font-semibold tracking-tight tabular-nums">
-                {formatBRL(bankDebt.amount)}
-              </p>
-            </div>
-          )}
+          <span
+            className={`shrink-0 rounded-full px-2.5 py-1 text-xs font-semibold ${STATUS_TONE[bill.status]}`}
+            data-tour="cartao-selo"
+          >
+            {BILL_STATUS_LABELS[bill.status]}
+          </span>
         </div>
-        {bankDebt && (
-          <p className="text-muted -mt-1 text-xs">
-            No banco: em aberto hoje
-            {bankDebt.updatedAt ? `, atualizado ${formatAgo(bankDebt.updatedAt, bank.now)}` : ''}. Pode ter
-            compras de outra fatura.
+        {(stateLine || bill.postponedFrom) && (
+          <p className="text-muted -mt-2 text-xs">
+            {[stateLine, bill.postponedFrom && `o dia ${formatDayMonth(bill.postponedFrom)} caiu num fim de semana`]
+              .filter(Boolean)
+              .join(' · ')}
           </p>
         )}
 
-        {card?.limit !== undefined && <LimitBar card={card} snapshot={snapshot} />}
+        {card && <LimitBar card={card} snapshot={snapshot} debt={bank.debt} now={bank.now} />}
 
-        {/* An empty bill is said once, below, where the button to fill it is. */}
-        {bills.length === 0 ? (
-          total > 0 && <p className="text-muted text-sm">Fatura ainda em formação.</p>
-        ) : (
-          <ul className="divide-border flex flex-col divide-y" data-tour="cartao-pagar">
-            {bills.map((bill) => (
-              <BillRow key={billKey(bill)} bill={bill} solo={bills.length === 1} onChanged={onChanged} />
-            ))}
-          </ul>
-        )}
+        <BillPayButton bill={bill} onChanged={onChanged} />
       </section>
 
-      <BankCheck month={month} cards={shownCards} bank={bank} />
+      {card && bank.unlinked && (
+        <Link
+          href="/bancos"
+          className="border-border mx-4 flex min-h-[44px] items-center gap-2.5 rounded-xl border border-dashed px-4 py-2 text-sm"
+        >
+          <TriangleAlert aria-hidden className="text-warning h-4 w-4 shrink-0" />
+          <span className="text-muted min-w-0 flex-1">Sem conferir com o banco. Pode faltar algum gasto.</span>
+          <span className="text-primary shrink-0 font-semibold">Conectar</span>
+        </Link>
+      )}
+
+      {card && bank.check && lines && (
+        <BankBillBlock
+          check={bank.check}
+          total={total}
+          cardId={card.id}
+          now={bank.now}
+          onLaunch={bank.launch}
+          onMove={moveLine}
+        />
+      )}
 
       <section className="flex flex-col gap-2 px-4" data-tour="cartao-lancamentos">
         <h2 className="text-muted text-sm font-semibold">Lançamentos desta fatura</h2>
-        {visible.length === 0 ? (
+        {lines === null ? (
+          <p className="text-muted py-4 text-center text-sm">Carregando…</p>
+        ) : visible.length === 0 ? (
           // Nothing yet: say what to do, with the button that does it. A bill already gone by only
           // says it was empty — a purchase made today never lands there.
           <div className="border-border flex flex-col items-center gap-3 rounded-xl border border-dashed px-4 py-6 text-center">
             <p className="text-muted text-sm">
-              {month < currentMonthKey()
+              {bill.status === 'closed' || bill.status === 'late' || bill.status === 'paid'
                 ? 'Nenhuma compra nesta fatura.'
                 : snapshot.cards.length === 0
                   ? 'Nenhuma compra ainda. Cadastre seu cartão para saber quando a fatura vence.'
                   : 'Nenhuma compra nesta fatura ainda.'}
             </p>
-            {month >= currentMonthKey() && (
+            {(bill.status === 'open' || snapshot.cards.length === 0) && (
               <button
                 type="button"
                 onClick={() => (snapshot.cards.length === 0 ? onAddCard() : setAdding(true))}
@@ -423,9 +487,12 @@ function BillTab({
                     <span className="min-w-0">
                       <span className="text-foreground block truncate font-medium">{line.description}</span>
                       <span className="text-muted block text-xs">
-                        {formatDayMonth(line.date)}
-                        {selected === 'all' && ` · ${cardNameFor(snapshot.cards, line.cardId)}`}
+                        {formatDayMonth(line.purchaseDate ?? line.date)}
+                        {line.installmentId &&
+                          line.installmentCount &&
+                          ` · parcela ${line.installmentNumber}/${line.installmentCount}`}
                         {line.virtual && ' · ainda não lançada'}
+                        {line.expense?.billMonth && ' · trocada de fatura'}
                       </span>
                     </span>
                     <span className="text-foreground shrink-0 font-semibold tabular-nums">
@@ -445,19 +512,19 @@ function BillTab({
 
       {editing && (
         <ExpenseFormSheet
-          month={month}
+          month={editing.month}
           topics={topics}
           specialCategories={specialCategories}
           reimbursableEnabled={reimbursableEnabled}
-          initial={editing}
+          initial={editing.expense}
           onClose={() => setEditing(null)}
           onSave={async (expense) => {
-            await budgetRepository.saveExpense(month, expense);
+            await budgetRepository.saveExpense(editing.month, expense);
             await onChanged();
             showToast('Gasto salvo.');
           }}
           onDelete={async (id) => {
-            await budgetRepository.deleteExpense(month, id);
+            await budgetRepository.deleteExpense(editing.month, id);
             await onChanged();
             showToast('Gasto excluído.');
           }}
@@ -487,6 +554,35 @@ function BillTab({
         />
       )}
 
+      {bank.launching && card && (
+        <ExpenseFormSheet
+          month={bank.launching.date.slice(0, 7)}
+          topics={topics}
+          specialCategories={specialCategories}
+          reimbursableEnabled={reimbursableEnabled}
+          draft={{
+            description: bank.launching.description,
+            amount: bank.launching.amount,
+            date: bank.launching.date,
+            singleInstallmentCard: true,
+            cardId: card.id,
+            source: 'import',
+          }}
+          onClose={() => bank.launch(null)}
+          onSave={async (expense) => {
+            const missing = bank.launching!;
+            await banksRepository.review({
+              action: 'expense',
+              transactionIds: [missing.id],
+              month: missing.date.slice(0, 7),
+              expense,
+            });
+            await onChanged();
+            showToast('Compra lançada.');
+          }}
+        />
+      )}
+
       {installmentEdit && (
         <InstallmentEditor
           request={installmentEdit}
@@ -499,7 +595,8 @@ function BillTab({
           onChanged={onChanged}
           onEditSingle={(expense) => {
             setInstallmentEdit(null);
-            setEditing(expense);
+            const line = visible.find((item) => item.expense?.id === expense.id);
+            setEditing({ expense, month: line?.budgetMonth ?? expense.date.slice(0, 7) });
           }}
         />
       )}
@@ -507,45 +604,36 @@ function BillTab({
   );
 }
 
+/** Of the bills of `card` around a bank's due date, the one due closest to it. */
+function billMonthNear(card: CreditCard, bankDueDate: string): Month {
+  const around = [-1, 0, 1].map((step) => shiftMonth(bankDueDate.slice(0, 7), step));
+  return around.sort(
+    (a, b) =>
+      Math.abs(daysBetween(billDueDate(card, a), bankDueDate)) -
+      Math.abs(daysBetween(billDueDate(card, b), bankDueDate)),
+  )[0];
+}
+
 /**
- * With Open Finance (VIP), under a month's bill: for each card tied to a bank card, whether the
- * bank's purchases are all in the Capital ("✓ Confere com o banco") or how many are not ("2 compras
- * do banco não estão aqui · Conferir", to the month's check of that card). Only counts: never a
- * value from the bank. The check goes back to last month only.
+ * What the bank says about the card on the screen (the Bancos module, for the accounts that have
+ * it): the limit used, and this bill next to the bank's. Everything stays null without the module,
+ * while it loads, or when the read fails: the bill shows the same without it.
  */
-/**
- * What the banks say about the cards (the Bancos module, for the accounts that have it): which
- * cards are tied to a bank card and, in the months the check covers, what is missing in each.
- * `counts` stays null without the module, while it loads, or when the read fails: the bill shows
- * the same without it.
- */
-function useBankCounts(month: Month) {
+function useBankCard(card: CreditCard | null, month: Month, status: BillStatus, version: number) {
   const { settings } = useSettings();
   const { user } = useAuth();
-  const [months] = useState(() => reviewMonths(zonedToday()));
   const on = mayUseModule(user, 'banks') && isModuleOn(settings, 'banks') && isModuleOn(settings, 'expenses');
-  /** The check only covers this month and the one before; the ties are the same for any month. */
-  const checked = months.includes(month);
-  const [counts, setCounts] = useState<BankReviewCounts | null>(null);
   const [debts, setDebts] = useState<BankCardDebt[] | null>(null);
+  const [check, setCheck] = useState<{ key: string; value: BankBillCheck | null } | null>(null);
+  const [launching, setLaunching] = useState<BillMissing | null>(null);
   const [now] = useState(() => Date.now());
+  const cardId = card?.id ?? null;
+  const debt = cardId ? (debts?.find((item) => item.cardId === cardId) ?? null) : null;
+  const linked = debts !== null && debt !== null;
+  const key = `${cardId}:${month}:${version}`;
+  // A bill after the open one has nothing of the bank yet.
+  const wanted = on && linked && status !== 'next';
 
-  useEffect(() => {
-    if (!on) return;
-    let active = true;
-    banksRepository
-      .getReviewCounts(checked ? month : undefined)
-      .then((next) => {
-        if (active) setCounts(next);
-      })
-      // The bill shows the same without it.
-      .catch(() => undefined);
-    return () => {
-      active = false;
-    };
-  }, [on, month, checked]);
-
-  // What the bank says each card owes today: the same whatever month is on the screen.
   useEffect(() => {
     if (!on) return;
     let active = true;
@@ -558,125 +646,185 @@ function useBankCounts(month: Month) {
     return () => {
       active = false;
     };
-  }, [on]);
+  }, [on, version]);
+
+  useEffect(() => {
+    if (!wanted || !cardId) return;
+    let active = true;
+    banksRepository
+      .getCardBillCheck(cardId, month)
+      .then((value) => {
+        if (active) setCheck({ key, value });
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [wanted, cardId, month, key]);
 
   return {
-    counts: on ? counts : null,
-    debts: on ? debts : null,
-    /** When the screen opened, to say how long ago the bank sent its number. */
+    debt: on ? debt : null,
+    /** A card no bank card is tied to: nothing checks its bill. */
+    unlinked: on && debts !== null && cardId !== null && debt === null,
+    check: wanted && check?.key === key ? check.value : null,
     now,
-    /** The counts on hand are this month's (not just the ties). */
-    checked: checked && counts?.month === month,
-    current: month === months[months.length - 1],
+    /** The bank's purchase being launched from "Faltam aqui". */
+    launching,
+    launch: (missing: BillMissing | null) => setLaunching(missing),
   };
 }
 
-type BankCounts = ReturnType<typeof useBankCounts>;
-
 /**
- * What the bank says the cards on the screen owe today, summed — only when it says so for every
- * one of them (half a sum would read as the whole), and only on today's month: it is the bank's
- * number as of now, not the bill of another month.
+ * This bill next to the bank's. A closed bill: the bank's total beside this one, what the bank has
+ * that is not here ("Lançar") and what is here but on another bill of the bank ("Mover"). The open
+ * one: only how many of the bank's purchases so far are here (the bank sends no total before it
+ * closes). Nothing changes by itself.
  */
-function bankDebtOf(
-  bank: BankCounts,
-  cards: CreditCard[],
-): { amount: number; updatedAt: string | null } | null {
-  const { debts } = bank;
-  if (!debts || !bank.current || cards.length === 0) return null;
-  let amount = 0;
-  let updatedAt: string | null | undefined;
-  for (const card of cards) {
-    const debt = debts.find((item) => item.cardId === card.id);
-    if (!debt) return null;
-    amount += debt.amount;
-    // The oldest of them: the sum is only as fresh as its stalest part.
-    updatedAt =
-      updatedAt === undefined
-        ? debt.updatedAt
-        : updatedAt === null || debt.updatedAt === null
-          ? null
-          : debt.updatedAt < updatedAt
-            ? debt.updatedAt
-            : updatedAt;
-  }
-  return { amount: Math.round(amount * 100) / 100, updatedAt: updatedAt ?? null };
-}
+function BankBillBlock({
+  check,
+  total,
+  cardId,
+  now,
+  onLaunch,
+  onMove,
+}: {
+  check: BankBillCheck;
+  total: number;
+  cardId: string;
+  now: number;
+  onLaunch: (missing: BillMissing) => void;
+  onMove: (lineId: string, bankDueDate: string) => Promise<void>;
+}) {
+  const [busy, setBusy] = useState(false);
+  const updated = check.updatedAt ? `Dados do banco ${formatAgo(check.updatedAt, now)}.` : null;
+  const review = `/bancos/conferir?tipo=gastos&cartao=${encodeURIComponent(cardId)}`;
 
-/** The cards among `cards` that no bank card is tied to: nothing checks their bill. */
-function unlinkedCards(bank: BankCounts, cards: CreditCard[]): CreditCard[] {
-  const linked = bank.counts?.linked;
-  return linked ? cards.filter((card) => !linked.includes(card.id)) : [];
-}
-
-function BankCheck({ month, cards, bank }: { month: Month; cards: CreditCard[]; bank: BankCounts }) {
-  const { counts, checked, current } = bank;
-  if (!counts) return null;
-  const shown = checked ? cards.filter((card) => counts.cards[card.id]) : [];
-  const unlinked = unlinkedCards(bank, cards);
-  if (shown.length === 0 && unlinked.length === 0) return null;
-  return (
-    <ul className="flex flex-col gap-2 px-4">
-      {/* A card no bank checks: what was typed may not be the whole bill, and connecting the bank
-          is what settles it. */}
-      {unlinked.map((card) => (
-        <li key={`sem-banco-${card.id}`}>
-          <Link
-            href="/bancos"
-            className="border-border flex min-h-[44px] items-center gap-2.5 rounded-xl border border-dashed px-4 py-2 text-sm"
-          >
-            <TriangleAlert aria-hidden className="text-warning h-4 w-4 shrink-0" />
-            <span className="text-muted min-w-0 flex-1">
-              {cards.length > 1 ? `${card.name}: sem` : 'Sem'} conferir com o banco. Pode faltar algum gasto.
-            </span>
-            <span className="text-primary shrink-0 font-semibold">Conectar</span>
+  if (check.kind === 'open') {
+    if (check.count === 0) return null;
+    const left = check.count - check.matched;
+    return (
+      <section
+        className="border-border mx-4 flex flex-col gap-1.5 rounded-xl border px-4 py-3 text-sm"
+        data-tour="cartao-banco"
+      >
+        <p className="text-foreground font-medium">No banco, até agora</p>
+        <p className="text-muted">
+          {check.count === 1 ? '1 compra desta fatura' : `${check.count} compras desta fatura`}
+          {left === 0
+            ? ', todas aqui.'
+            : `, ${check.matched} aqui. ${left === 1 ? 'Falta 1.' : `Faltam ${left}.`}`}
+        </p>
+        {left > 0 && (
+          <Link href={review} className="text-primary min-h-[40px] self-start py-2 font-semibold">
+            Conferir
           </Link>
-        </li>
-      ))}
-      {shown.map((card) => {
-        const { missing } = counts.cards[card.id];
-        const name = shown.length > 1 || cards.length > 1 ? `${card.name}: ` : '';
-        return (
-          <li key={card.id}>
-            {missing > 0 ? (
-              <Link
-                href={`/bancos/conferir?tipo=gastos${current ? '' : `&mes=${month}`}&cartao=${card.id}`}
-                className="bg-warning-bg text-warning flex min-h-[44px] items-center justify-between gap-2 rounded-xl px-4 py-2 text-sm"
-              >
-                <span>
-                  {name}
-                  {missing === 1
-                    ? '1 compra do banco não está aqui'
-                    : `${missing} compras do banco não estão aqui`}
+        )}
+        <p className="text-muted text-xs">O banco só manda o total quando a fatura fecha. {updated}</p>
+      </section>
+    );
+  }
+
+  const diff = check.bankTotal === null ? null : Math.round((check.bankTotal - total) * 100) / 100;
+  const clean = diff === 0 && check.missing.length === 0 && check.elsewhere.length === 0;
+  return (
+    <section
+      className="border-border mx-4 flex flex-col gap-2 rounded-xl border px-4 py-3 text-sm"
+      data-tour="cartao-banco"
+    >
+      <div className="flex items-baseline justify-between gap-3">
+        <span className="text-muted">
+          Fatura do banco{check.bankDueDate ? ` (vence ${formatDayMonth(check.bankDueDate)})` : ''}
+        </span>
+        <span className="text-foreground font-semibold tabular-nums">
+          {check.bankTotal === null ? '—' : formatBRL(check.bankTotal)}
+        </span>
+      </div>
+      <div className="flex items-baseline justify-between gap-3">
+        <span className="text-muted">Aqui</span>
+        <span className="text-foreground font-semibold tabular-nums">{formatBRL(total)}</span>
+      </div>
+      {clean ? (
+        <p className="text-success font-medium">✓ Confere com o banco</p>
+      ) : (
+        diff !== null &&
+        diff !== 0 && (
+          <p className={diff > 0 ? 'text-warning' : 'text-muted'}>
+            {diff > 0 ? `O banco tem ${formatBRL(diff)} a mais.` : `Aqui tem ${formatBRL(-diff)} a mais.`}
+            {check.missing.length === 0 &&
+              check.elsewhere.length === 0 &&
+              ' Pode ser juros, estorno ou saldo da fatura anterior.'}
+          </p>
+        )
+      )}
+
+      {check.missing.length > 0 && (
+        <div className="flex flex-col gap-1">
+          <p className="text-foreground font-medium">
+            {check.missing.length === 1 ? 'Falta aqui 1 compra' : `Faltam aqui ${check.missing.length} compras`}
+          </p>
+          <ul className="divide-border flex flex-col divide-y">
+            {check.missing.map((missing) => (
+              <li key={missing.id} className="flex items-center gap-2 py-1.5">
+                <span className="min-w-0 flex-1">
+                  <span className="text-foreground block truncate">{missing.description}</span>
+                  <span className="text-muted block text-xs">
+                    {formatDayMonth(missing.date)}
+                    {missing.installment && ` · parcela ${missing.installment}`} · {formatBRL(missing.amount)}
+                  </span>
                 </span>
-                <span className="shrink-0 font-semibold">Conferir</span>
-              </Link>
-            ) : (
-              <p className="text-success flex min-h-[44px] items-center rounded-xl px-4 text-sm font-medium">
-                {name}✓ Confere com o banco
-              </p>
-            )}
-          </li>
-        );
-      })}
-    </ul>
+                {/* An instalment is launched as the whole purchase, where the check of the month does it. */}
+                {missing.installment ? (
+                  <Link href={review} className="text-primary min-h-[40px] shrink-0 px-1 py-2 font-semibold">
+                    Conferir
+                  </Link>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => onLaunch(missing)}
+                    className="text-primary min-h-[40px] shrink-0 px-1 font-semibold"
+                  >
+                    Lançar
+                  </button>
+                )}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
+      {check.elsewhere.length > 0 && (
+        <div className="flex flex-col gap-1">
+          <p className="text-foreground font-medium">No banco, em outra fatura</p>
+          <ul className="divide-border flex flex-col divide-y">
+            {check.elsewhere.map((line) => (
+              <li key={line.lineId} className="flex items-center gap-2 py-1.5">
+                <span className="min-w-0 flex-1">
+                  <span className="text-foreground block truncate">{line.description}</span>
+                  <span className="text-muted block text-xs">{formatBRL(line.amount)}</span>
+                </span>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => {
+                    setBusy(true);
+                    void onMove(line.lineId, line.bankDueDate).finally(() => setBusy(false));
+                  }}
+                  className="text-primary min-h-[40px] shrink-0 px-1 text-right font-semibold disabled:opacity-50"
+                >
+                  Mover para a de {formatDayMonth(line.bankDueDate)}
+                </button>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {updated && <p className="text-muted text-xs">{updated}</p>}
+    </section>
   );
 }
 
-function cardNameFor(cards: CreditCard[], cardId: string): string {
-  return cards.find((card) => card.id === cardId)?.name ?? UNASSIGNED_CARD_LABEL;
-}
-
-/** One bill of the competence: when it is due, how it stands and the button that settles it. */
-function BillRow({
-  bill,
-  solo,
-  onChanged,
-}: {
-  bill: CardBill;
-  solo: boolean;
-  onChanged: () => Promise<void>;
-}) {
+/** "Fatura paga" (or "Marcar como não paga"): the one thing a bill asks of the person. */
+function BillPayButton({ bill, onChanged }: { bill: CardBill; onChanged: () => Promise<void> }) {
   const confirm = useConfirm();
   const { showToast } = useToast();
   const [busy, setBusy] = useState(false);
@@ -699,8 +847,8 @@ function BillRow({
       title: 'Fatura paga',
       message: (
         <>
-          <strong>{bill.cardName}</strong> ({formatMonthLabel(bill.month)}), {formatBRL(bill.total)}: sai da
-          dívida{isUnassignedCard(bill.cardId) ? '.' : ' e os avisos param.'}
+          <strong>{bill.cardName}</strong> (fatura de {formatMonthName(bill.month).toLowerCase()}),{' '}
+          {formatBRL(bill.total)}: sai da dívida{isUnassignedCard(bill.cardId) ? '.' : ' e os avisos param.'}
         </>
       ),
       confirmLabel: 'Fatura paga',
@@ -713,67 +861,94 @@ function BillRow({
     );
   }
 
-  const when = bill.dueDate ? `vence em ${formatDayMonth(bill.dueDate)}` : 'sem data de vencimento';
-
+  if (bill.paid) {
+    return (
+      <button
+        type="button"
+        disabled={busy}
+        onClick={() =>
+          void run(
+            () => walletRepository.unpayBill({ cardId: bill.cardId, month: bill.month }),
+            'Fatura marcada como não paga.',
+          )
+        }
+        className="text-primary min-h-[40px] self-start text-sm font-semibold disabled:opacity-50"
+        data-tour="cartao-pagar"
+      >
+        Marcar como não paga
+      </button>
+    );
+  }
+  // Nothing to pay on a bill with nothing in it, nor on one after the open bill.
+  if (bill.total <= 0 || bill.future) return null;
   return (
-    <li className="flex items-center justify-between gap-3 py-2.5">
-      <div className="min-w-0">
-        {!solo && <p className="text-foreground truncate text-sm font-medium">{bill.cardName}</p>}
-        <p className="text-muted text-xs">
-          {when} · {billStateLabel(bill)}
-          {bill.postponedFrom && ' · caiu num fim de semana'}
-        </p>
-        {!solo && <p className="text-foreground text-sm tabular-nums">{formatBRL(bill.total)}</p>}
-      </div>
-      {bill.paid ? (
-        <button
-          type="button"
-          disabled={busy}
-          onClick={() =>
-            void run(
-              () => walletRepository.unpayBill({ cardId: bill.cardId, month: bill.month }),
-              'Fatura marcada como não paga.',
-            )
-          }
-          className="text-primary min-h-[40px] shrink-0 text-sm font-semibold disabled:opacity-50"
-        >
-          Marcar como não paga
-        </button>
-      ) : (
-        <button
-          type="button"
-          disabled={busy || bill.future}
-          onClick={() => void handlePay()}
-          className="bg-primary text-primary-foreground min-h-[40px] shrink-0 rounded-lg px-4 text-sm font-semibold disabled:opacity-50"
-        >
-          Fatura paga
-        </button>
-      )}
-    </li>
+    <button
+      type="button"
+      disabled={busy}
+      onClick={() => void handlePay()}
+      className="bg-primary text-primary-foreground min-h-[44px] rounded-lg px-4 text-sm font-semibold disabled:opacity-50"
+      data-tour="cartao-pagar"
+    >
+      Fatura paga
+    </button>
   );
 }
 
-/** How much of the limit is still free, when the person chose to track one. */
-function LimitBar({ card, snapshot }: { card: CreditCard; snapshot: Snapshot }) {
-  const month = currentMonthKey();
-  const open = snapshot.bills
-    .filter((bill) => bill.cardId === card.id && !bill.paid && !bill.future)
-    .reduce((sum, bill) => sum + bill.total, 0);
-  const use = cardLimitUse(
-    card.limit ?? 0,
-    open,
-    futureInstallmentTotal(snapshot.installments, month, card.id),
-  );
+/**
+ * How much of the limit is still free, when the person chose to track one, and what the bank says
+ * is used ("No banco: R$ X usados de R$ Y"). Without a limit typed here, the bank's makes the bar.
+ */
+function LimitBar({
+  card,
+  snapshot,
+  debt,
+  now,
+}: {
+  card: CreditCard;
+  snapshot: Snapshot;
+  debt: BankCardDebt | null;
+  now: number;
+}) {
+  const bankUsed = debt?.amount ?? null;
+  const bankLimit = debt?.creditLimit ?? null;
+  const when = debt?.updatedAt ? `, ${formatAgo(debt.updatedAt, now)}` : '';
+  if (card.limit === undefined && (bankUsed === null || bankLimit === null)) {
+    return bankUsed === null ? null : (
+      <p className="text-muted text-xs">
+        No banco: {formatBRL(bankUsed)} usados{when}.
+      </p>
+    );
+  }
+  // The bills of this card still to pay, and those after the open one (instalments, and a purchase
+  // in 1× moved ahead by hand): all of it is limit in use.
+  const unpaid = snapshot.bills.filter((bill) => bill.cardId === card.id && !bill.paid);
+  const sumOf = (bills: CardBill[]) => bills.reduce((sum, bill) => sum + bill.total, 0);
+  const use =
+    card.limit !== undefined
+      ? cardLimitUse(
+          card.limit,
+          sumOf(unpaid.filter((bill) => !bill.future)),
+          sumOf(unpaid.filter((bill) => bill.future)),
+        )
+      : cardLimitUse(bankLimit ?? 0, bankUsed ?? 0, 0);
 
   return (
-    <div className="flex flex-col gap-1.5">
+    <div className="flex flex-col gap-1.5" data-tour="cartao-limite">
       <p className={`text-sm font-medium ${use.over ? 'text-danger' : 'text-foreground'}`}>
         {use.over
           ? `${formatBRL(Math.abs(use.available))} acima do limite`
           : `${formatBRL(use.available)} de ${formatBRL(use.limit)} disponíveis`}
       </p>
       <ProgressBar usedPct={use.usedPct} state={use.over ? 'danger' : computeProgressState(use.usedPct)} />
-      <p className="text-muted text-xs">já sem as faturas e parcelas a vencer</p>
+      <p className="text-muted text-xs">
+        {card.limit !== undefined ? 'já sem as faturas e parcelas a vencer' : 'pelo que o banco diz'}
+      </p>
+      {bankUsed !== null && (
+        <p className="text-muted text-xs">
+          No banco: {formatBRL(bankUsed)} usados{bankLimit !== null ? ` de ${formatBRL(bankLimit)}` : ''}
+          {when}.
+        </p>
+      )}
     </div>
   );
 }
@@ -799,7 +974,7 @@ function InstallmentsTab({
   const [advancing, setAdvancing] = useState<InstallmentPlan | null>(null);
   const topics = settings.topics;
   const today = snapshot.today;
-  const month = currentMonthKey();
+  const openOf = openBillMonthOf(snapshot.cards, today);
   const plans = [...snapshot.installments].sort(
     (a, b) =>
       remainingInstallments(a, today) - remainingInstallments(b, today) ||
@@ -813,11 +988,12 @@ function InstallmentsTab({
   const inOpenBills = charges
     .filter((charge) => openKeys.has(`${charge.cardId}:${charge.month}`))
     .reduce((sum, charge) => sum + charge.amount, 0);
-  const ahead = futureInstallmentTotal(snapshot.installments, month);
+  const ahead = futureInstallmentTotal(snapshot.installments, snapshot.cards, today);
 
+  // The bills after each card's open one, by the month they are due.
   const nextMonths = new Map<Month, number>();
   for (const charge of charges) {
-    if (charge.month <= month) continue;
+    if (charge.month <= openOf(charge.cardId)) continue;
     nextMonths.set(charge.month, (nextMonths.get(charge.month) ?? 0) + charge.amount);
   }
 
@@ -836,7 +1012,7 @@ function InstallmentsTab({
           <div className="min-w-0 flex-1">
             <p className="text-foreground truncate font-medium">{plan.name}</p>
             <p className="text-muted text-xs">
-              {cardNameFor(snapshot.cards, plan.cardId ?? UNASSIGNED_CARD_ID)}
+              {cardNameOf(snapshot.cards, plan.cardId ?? UNASSIGNED_CARD_ID)}
               {topic ? ` · ${topic}` : ''} · {left} de {plan.count} a pagar · fim{' '}
               {formatMonthShort(installmentEndDate(plan).slice(0, 7))}
             </p>
@@ -1011,6 +1187,7 @@ function CardsTab({ snapshot, onChanged }: { snapshot: Snapshot; onChanged: () =
   const { showToast } = useToast();
   const [editing, setEditing] = useState<CreditCard | 'new' | null>(null);
   const { cards } = snapshot;
+  const debts = useBankDebts();
 
   async function write(action: () => Promise<void>, message: string) {
     try {
@@ -1088,7 +1265,8 @@ function CardsTab({ snapshot, onChanged }: { snapshot: Snapshot; onChanged: () =
                       )}
                     </p>
                     <p className="text-muted text-xs">
-                      Vence dia {card.dueDay} {card.dueMonth === 'next' ? 'do mês seguinte' : 'do mês'} ·{' '}
+                      Vence dia {card.dueDay}
+                      {card.closingDay ? ` · fecha dia ${card.closingDay}` : ''} ·{' '}
                       {card.notifyEnabled
                         ? notifyBeforeLabel(card.notifyBeforeDays).toLowerCase()
                         : 'sem aviso'}
@@ -1112,6 +1290,7 @@ function CardsTab({ snapshot, onChanged }: { snapshot: Snapshot; onChanged: () =
           initial={editing === 'new' ? undefined : editing}
           isFirst={cards.length === 0}
           order={cards.length}
+          bankDays={editing === 'new' ? null : (debts?.find((debt) => debt.cardId === editing.id) ?? null)}
           onClose={() => setEditing(null)}
           onSave={async (card) => {
             await write(() => walletRepository.saveCard(card), 'Cartão salvo.');
@@ -1169,4 +1348,26 @@ function CardSettingsSection({
       </div>
     </section>
   );
+}
+
+/** What the banks say about each card tied to one (the Bancos module); null without it. */
+function useBankDebts(): BankCardDebt[] | null {
+  const { settings } = useSettings();
+  const { user } = useAuth();
+  const on = mayUseModule(user, 'banks') && isModuleOn(settings, 'banks');
+  const [debts, setDebts] = useState<BankCardDebt[] | null>(null);
+  useEffect(() => {
+    if (!on) return;
+    let active = true;
+    banksRepository
+      .getCardDebts()
+      .then((next) => {
+        if (active) setDebts(next);
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [on]);
+  return on ? debts : null;
 }

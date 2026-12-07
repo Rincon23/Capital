@@ -274,6 +274,13 @@
       "when": 1796597933487,
       "tag": "0038_bancos_ver_tudo",
       "breakpoints": true
+    },
+    {
+      "idx": 39,
+      "version": "7",
+      "when": 1796614626144,
+      "tag": "0039_cartao_fechamento",
+      "breakpoints": true
     }
   ]
 }

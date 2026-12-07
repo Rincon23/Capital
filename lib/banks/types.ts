@@ -49,17 +49,25 @@ export interface BanksOverview {
 }
 
 /**
- * What the bank says is owed on a Capital card right now: the bank cards tied to it, summed. The
- * one value of a bank the Cartão shows, beside the bill the person entered and never instead of it
- * (the owner asked for it on 2026-11-10). It is the bank's number as of its last update, not a
- * bill of a given month: it may hold purchases of another bill.
+ * What the bank says about a Capital card: the bank cards tied to it, summed. `amount` is the
+ * **limit used** (Pluggy's balance of an Open Finance card: the closed bill not paid yet, the open
+ * one and, at many banks, every instalment to come) — so the Cartão shows it with the limit ("No
+ * banco: R$ X usados de R$ Y", 2026-12-06), never as a bill. The days are the bank's, for "Usar"
+ * in the card's form.
  */
 export interface BankCardDebt {
   /** The Capital card. */
   cardId: string;
-  amount: number;
+  /** The limit used, at the bank; null when no bank card tied to it sent one. */
+  amount: number | null;
   /** When the bank sent it (the oldest, with more than one bank card on the same Capital card). */
   updatedAt: string | null;
+  /** The bank's limit (summed), when it sends one. */
+  creditLimit: number | null;
+  /** The bank's due day, the most common among its bills; null when it never said. */
+  dueDay: number | null;
+  /** The bank's closing day, the most common among its closed bills; null when it never said. */
+  closingDay: number | null;
 }
 
 /** An account or investment the person can mark as part of their reserve. */

@@ -3,22 +3,38 @@ import {
   billComposition,
   billLines,
   billLinesTotal,
-  billTotals,
+  billTotalsOf,
+  chargeBillMonth,
   futureInstallmentTotal,
-  launchedCharges,
-  pendingCharges,
+  openBillMonthOf,
+  plannedCharges,
+  type BillEntry,
 } from '../bill';
 import { cardBills, openCardDebt, UNASSIGNED_CARD_ID } from '../cards';
 import { installmentDebt, installmentExpense, upfrontExpense } from '../installments';
-import type { Expense, InstallmentPlan } from '../types';
+import type { CreditCard, Expense, InstallmentPlan } from '../types';
 
 /**
  * The bill is what the bank charges; the budget is what eats a category. These tests pin the
  * difference down: a purchase in 1× is one instalment, an "à vista" plan is a single expense in
- * the category and an instalment on each bill, and a competence still ahead is not a bill at all.
+ * the category and an instalment on each bill, and a bill after the open one is not a bill to pay.
+ * Each bill is named by the month it is due (2026-12-06).
  */
 
 const CARD = 'nubank';
+
+/** Fecha no dia 3, vence no dia 10 do mesmo mês. */
+const nubank: CreditCard = {
+  id: CARD,
+  name: 'Nubank',
+  dueDay: 10,
+  dueMonth: 'next',
+  closingDay: 3,
+  notifyEnabled: true,
+  notifyBeforeDays: 1,
+  isDefault: true,
+  order: 0,
+};
 
 function expense(overrides: Partial<Expense> & { id: string }): Expense {
   return {
@@ -31,6 +47,10 @@ function expense(overrides: Partial<Expense> & { id: string }): Expense {
     cardId: CARD,
     ...overrides,
   };
+}
+
+function entry(item: Expense, month = item.date.slice(0, 7)): BillEntry {
+  return { month, expense: item };
 }
 
 function plan(overrides: Partial<InstallmentPlan> = {}): InstallmentPlan {
@@ -48,41 +68,52 @@ function plan(overrides: Partial<InstallmentPlan> = {}): InstallmentPlan {
   };
 }
 
-describe('a fatura de uma competência', () => {
-  it('soma a compra em 1×, que é o caso de uma parcela só', () => {
-    const lines = billLines({
-      expenses: [expense({ id: 'e1', description: 'Mercado', amount: 230 })],
-      plans: [],
-      month: '2026-09',
-    });
-    expect(lines.map((line) => line.description)).toEqual(['Mercado']);
-    expect(billLinesTotal(lines)).toBe(230);
-    expect(billComposition(lines)).toEqual({ purchases: 230, installments: 0 });
+function lines(entries: BillEntry[], plans: InstallmentPlan[], month: string, cards = [nubank]) {
+  return billLines({ entries, plans, cards, month });
+}
+
+describe('a fatura de um mês de vencimento', () => {
+  it('a compra em 1× vai para a fatura que fecha depois dela', () => {
+    // Comprou em 10/09, depois do fechamento de 03/09: fatura que fecha 03/10 e vence 10/10.
+    const purchase = entry(expense({ id: 'e1', description: 'Mercado', amount: 230 }));
+    expect(lines([purchase], [], '2026-09')).toEqual([]);
+    const october = lines([purchase], [], '2026-10');
+    expect(october.map((line) => line.description)).toEqual(['Mercado']);
+    expect(october[0].budgetMonth).toBe('2026-09');
+    expect(billLinesTotal(october)).toBe(230);
+    expect(billComposition(october)).toEqual({ purchases: 230, installments: 0 });
+  });
+
+  it('a compra do dia do fechamento ainda entra nessa fatura; a do dia seguinte, na próxima', () => {
+    const onClosing = entry(expense({ id: 'e1', date: '2026-10-03' }));
+    const after = entry(expense({ id: 'e2', date: '2026-10-04' }));
+    expect(lines([onClosing, after], [], '2026-10').map((line) => line.id)).toEqual(['e1']);
+    expect(lines([onClosing, after], [], '2026-11').map((line) => line.id)).toEqual(['e2']);
+  });
+
+  it('a compra trocada de fatura à mão fica onde a pessoa pôs', () => {
+    const moved = entry(expense({ id: 'e1', billMonth: '2026-11' }));
+    expect(lines([moved], [], '2026-10')).toEqual([]);
+    expect(lines([moved], [], '2026-11').map((line) => line.id)).toEqual(['e1']);
   });
 
   it('não conta um gasto que não foi no cartão', () => {
-    const lines = billLines({
-      expenses: [expense({ id: 'e1', singleInstallmentCard: false })],
-      plans: [],
-      month: '2026-09',
-    });
-    expect(lines).toEqual([]);
+    expect(lines([entry(expense({ id: 'e1', singleInstallmentCard: false }))], [], '2026-10')).toEqual([]);
   });
 
-  it('conta a parcela pela linha do mês, inclusive quando ela foi ajustada na mão', () => {
+  it('conta a parcela pela linha, na fatura da cobrança, inclusive quando ela foi ajustada na mão', () => {
     const series = plan();
     const line = { ...installmentExpense(series, 1, '2026-09-10'), amount: 90 };
-    const lines = billLines({ expenses: [line], plans: [series], month: '2026-09' });
-    expect(lines).toHaveLength(1);
-    expect(lines[0]).toMatchObject({ description: 'Notebook 1/10', amount: 90, virtual: false });
-    expect(billComposition(lines)).toEqual({ purchases: 0, installments: 90 });
+    const result = lines([entry(line)], [series], '2026-09');
+    expect(result).toHaveLength(1);
+    expect(result[0]).toMatchObject({ description: 'Notebook 1/10', amount: 90, virtual: false });
+    expect(billComposition(result)).toEqual({ purchases: 0, installments: 90 });
   });
 
   it('conta a parcela de um mês que ninguém abriu, mesmo sem linha de gasto', () => {
-    const series = plan();
-    const lines = billLines({ expenses: [], plans: [series], month: '2026-11' });
-    expect(lines).toHaveLength(1);
-    expect(lines[0]).toMatchObject({ description: 'Notebook 3/10', amount: 100, virtual: true });
+    const result = lines([], [plan()], '2026-11');
+    expect(result).toHaveLength(1);
+    expect(result[0]).toMatchObject({ description: 'Notebook 3/10', amount: 100, virtual: true });
   });
 
   it('numa compra à vista, o gasto único fica fora e a parcela fica dentro', () => {
@@ -90,72 +121,78 @@ describe('a fatura de uma competência', () => {
     const single = upfrontExpense(series);
     expect(single.installmentNumber).toBe(0);
 
-    const lines = billLines({ expenses: [single], plans: [series], month: '2026-09' });
-    // O gasto inteiro (R$ 1.000) é orçamento: na fatura entra só a parcela de setembro.
-    expect(lines).toHaveLength(1);
-    expect(lines[0]).toMatchObject({ description: 'Notebook 1/10', amount: 100, virtual: true });
-    expect(billLinesTotal(lines)).toBe(100);
+    const result = lines([entry(single)], [series], '2026-09');
+    // O gasto inteiro (R$ 1.000) é orçamento: na fatura entra só a parcela.
+    expect(result).toHaveLength(1);
+    expect(result[0]).toMatchObject({ description: 'Notebook 1/10', amount: 100, virtual: true });
+    expect(result[0].purchaseDate).toBe('2026-09-05');
+    expect(billLinesTotal(result)).toBe(100);
   });
 
   it('a parcela sem cartão herda o cartão do parcelamento', () => {
     const series = plan();
     const line = { ...installmentExpense(series, 1, '2026-09-10'), cardId: undefined };
-    const lines = billLines({ expenses: [line], plans: [series], month: '2026-09' });
-    expect(lines[0].cardId).toBe(CARD);
+    expect(lines([entry(line)], [series], '2026-09')[0].cardId).toBe(CARD);
   });
 
-  it('sem cartão em lugar nenhum, a linha vai para a fatura "Não informado"', () => {
-    const lines = billLines({
-      expenses: [expense({ id: 'e1', cardId: undefined })],
-      plans: [],
-      month: '2026-09',
-    });
-    expect(lines[0].cardId).toBe(UNASSIGNED_CARD_ID);
+  it('sem cartão em lugar nenhum, a linha vai para a fatura "Não informado" do mês da compra', () => {
+    const result = lines([entry(expense({ id: 'e1', cardId: undefined }))], [], '2026-09');
+    expect(result[0].cardId).toBe(UNASSIGNED_CARD_ID);
+  });
+
+  it('a compra parcelada e a compra em 1× do mesmo dia caem na mesma fatura', () => {
+    // O defeito antigo: num cartão "mês seguinte", o parcelado ia uma fatura depois.
+    const card: CreditCard = { ...nubank, closingDay: undefined };
+    const day = '2026-09-10';
+    const single = entry(expense({ id: 'e1', date: day }));
+    const series = plan({ purchaseDate: day, firstDebitDate: '2026-10-10' });
+    const october = lines([single], [series], '2026-10', [card]);
+    expect(october.map((line) => line.description).sort()).toEqual(['Compra', 'Notebook 1/10']);
+  });
+
+  it('o parcelado antigo (bill_offset 1) fica uma fatura depois, onde estava', () => {
+    const old = plan({ billOffset: 1 });
+    expect(chargeBillMonth(old, 1)).toBe('2026-10');
+    expect(plannedCharges([old])[0].month).toBe('2026-10');
   });
 });
 
-describe('as faturas de todas as competências (o lado do servidor)', () => {
+describe('as faturas de todos os meses (o lado do servidor)', () => {
   it('junta as linhas já lançadas com as parcelas que ainda não têm linha', () => {
     const series = plan({ count: 3, totalAmount: 300 });
-    const launched = launchedCharges([installmentExpense(series, 1, '2026-09-10')]);
-    const totals = billTotals(
-      [{ month: '2026-09', cardId: CARD, total: 330 }],
-      pendingCharges([series], launched),
-    );
-    expect(totals.find((row) => row.month === '2026-09')?.total).toBe(330);
-    expect(totals.find((row) => row.month === '2026-10')?.total).toBe(100);
-    expect(totals.find((row) => row.month === '2026-11')?.total).toBe(100);
+    const totals = billTotalsOf({
+      entries: [
+        entry(installmentExpense(series, 1, '2026-09-10')),
+        entry(expense({ id: 'e1', date: '2026-09-01', amount: 230 })),
+      ],
+      plans: [series],
+      cards: [nubank],
+    });
+    const of = (month: string) => totals.find((row) => row.month === month)?.total;
+    expect(of('2026-09')).toBe(330);
+    expect(of('2026-10')).toBe(100);
+    expect(of('2026-11')).toBe(100);
   });
 
-  it('a competência futura fica fora da dívida das faturas e dentro da dos parcelados', () => {
-    const series = plan({ count: 3, totalAmount: 300 });
-    const totals = billTotals([], pendingCharges([series], new Set()));
-    const bills = cardBills(
-      [
-        {
-          id: CARD,
-          name: 'Nubank',
-          dueDay: 10,
-          dueMonth: 'next',
-          notifyEnabled: true,
-          notifyBeforeDays: 1,
-          isDefault: true,
-          order: 0,
-        },
-      ],
-      totals,
-      [],
-      '2026-09-15',
-    );
-    // Setembro é fatura em aberto; outubro e novembro ainda não são.
+  it('a fatura depois da aberta fica fora da dívida das faturas e dentro da dos parcelados', () => {
+    const series = plan({ count: 3, totalAmount: 300, firstDebitDate: '2026-10-10' });
+    const totals = billTotalsOf({ entries: [], plans: [series], cards: [nubank] });
+    // Hoje, 15/09: a fatura aberta é a que fecha 03/10 e vence 10/10.
+    const bills = cardBills([nubank], totals, [], '2026-09-15');
+    expect(bills.map((bill) => [bill.month, bill.status])).toEqual([
+      ['2026-10', 'open'],
+      ['2026-11', 'next'],
+      ['2026-12', 'next'],
+    ]);
+    const openOf = openBillMonthOf([nubank], '2026-09-15');
     expect(openCardDebt(bills)).toBe(-100);
-    expect(installmentDebt([series], '2026-09')).toBe(-200);
-    expect(futureInstallmentTotal([series], '2026-09', CARD)).toBe(200);
+    expect(installmentDebt([series], openOf)).toBe(-200);
+    expect(futureInstallmentTotal([series], [nubank], '2026-09-15', CARD)).toBe(200);
   });
 
   it('cada real é contado uma vez só: faturas em aberto + parcelas futuras', () => {
-    const series = plan({ count: 3, totalAmount: 300 });
+    const series = plan({ count: 3, totalAmount: 300, firstDebitDate: '2026-10-10' });
     const open = 100;
-    expect(open + Math.abs(installmentDebt([series], '2026-09'))).toBe(300);
+    expect(open + Math.abs(installmentDebt([series], openBillMonthOf([nubank], '2026-09-15')))).toBe(300);
   });
 });

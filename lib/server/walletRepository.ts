@@ -1,6 +1,17 @@
 import { and, asc, eq, inArray, isNotNull, isNull, sql } from 'drizzle-orm';
-import { billTotals as combineBillTotals, chargeKey, pendingCharges } from '../budget/bill';
 import {
+  billLines,
+  billTotalsOf,
+  chargeKey,
+  expenseBill,
+  futureInstallmentTotal,
+  openBillMonthOf,
+  plansById,
+  type BillEntry,
+  type BillLine,
+} from '../budget/bill';
+import {
+  billDueDate,
   cardBills,
   DEFAULT_CARD_SETTINGS,
   openCardDebt,
@@ -9,7 +20,7 @@ import {
   type CardBillTotal,
 } from '../budget/cards';
 import { computeCashReport, createDefaultCashSettings } from '../budget/cash';
-import { currentMonthKey, todayISO } from '../budget/date';
+import { currentMonthKey, shiftMonth, todayISO } from '../budget/date';
 import {
   DEFAULT_RECURRING_SETTINGS,
   launchesFromPlans,
@@ -61,7 +72,7 @@ import type {
   WalletSnapshot,
 } from '../storage/wallet';
 import { MonthClosedError } from '../storage/repository';
-import type { MonthWriteContext, PostgresBudgetRepository } from './budgetRepository';
+import { toExpense, type MonthWriteContext, type PostgresBudgetRepository } from './budgetRepository';
 import {
   cardBillPayments,
   cards,
@@ -139,7 +150,11 @@ export class PostgresWalletRepository implements WalletRepository {
 
     const quote = await this.currentQuote(reserve, buckets);
     const investments = summarizeInvestments(reserve, buckets, quote);
-    const bills = cardBills(cardList, await this.billTotals(plans), payments, today);
+    const bills = cardBills(cardList, await this.billTotals(plans, cardList), payments, today);
+    // A purchase in 1× on a bill after the open one (moved there by hand, or dated ahead) is a debt
+    // too; the instalments on those bills are counted apart, as `installmentDebt`.
+    const aheadInBills = bills.filter((bill) => bill.future && !bill.paid).reduce((total, bill) => total + bill.total, 0);
+    const aheadOneOff = Math.max(0, round2(aheadInBills - futureInstallmentTotal(plans, cardList, today)));
 
     return {
       recurring,
@@ -157,10 +172,11 @@ export class PostgresWalletRepository implements WalletRepository {
           settings,
           investedReserve: investments.freeValue,
           // A bill only leaves the debt when it is marked as paid — the "Não informado" one
-          // included. What comes after the current competence is not a bill yet: it is what the
-          // instalments will still bring, counted right below, so no real is counted twice.
-          cardDebt: openCardDebt(bills),
-          installmentDebt: installmentDebt(plans, month),
+          // included. Of the bills after each card's open one, only the purchases in 1× are here:
+          // their instalments are what the plans will still bring, counted right below, so no
+          // real is counted twice.
+          cardDebt: round2(openCardDebt(bills) - aheadOneOff),
+          installmentDebt: installmentDebt(plans, openBillMonthOf(cardList, today)),
           cardMonth: month,
         }),
         plan,
@@ -232,6 +248,7 @@ export class PostgresWalletRepository implements WalletRepository {
       ...(row.cardId ? { cardId: row.cardId } : {}),
       ...(row.paidCount ? { paidCount: row.paidCount } : {}),
       ...(row.advancedCount ? { advancedCount: row.advancedCount } : {}),
+      ...(row.billOffset ? { billOffset: row.billOffset } : {}),
       ...(row.recurringId ? { recurringId: row.recurringId } : {}),
       ...(row.tagIds.length > 0 ? { tagIds: row.tagIds } : {}),
     }));
@@ -247,6 +264,7 @@ export class PostgresWalletRepository implements WalletRepository {
       id: row.id,
       name: row.name,
       dueDay: row.dueDay,
+      ...(row.closingDay ? { closingDay: row.closingDay } : {}),
       dueMonth: row.dueMonth,
       notifyEnabled: row.notifyEnabled,
       notifyBeforeDays: row.notifyBeforeDays,
@@ -271,38 +289,60 @@ export class PostgresWalletRepository implements WalletRepository {
   }
 
   /**
-   * What every bill is worth, competence by competence (see `lib/budget/bill.ts`): the card
-   * expenses that are not the single expense of an "à vista" plan, plus the charges that have
-   * no expense line yet. An instalment line with no card of its own takes the plan's, which is
-   * what keeps old instalments out of the "Não informado" bill.
+   * Every card expense on some bill, with the month of the budget it is in: the purchases that are
+   * not the single expense of an "à vista" plan. `months` narrows it to these budget months (plus
+   * whatever the person put on a bill by hand).
    */
-  private async billTotals(plans: InstallmentPlan[]): Promise<CardBillTotal[]> {
+  private async billEntries(only?: { months: Month[]; billMonth: Month }): Promise<BillEntry[]> {
     const rows = await this.db
-      .select({
-        month: expenses.month,
-        cardId: sql<string | null>`coalesce(${expenses.cardId}, ${installments.cardId})`,
-        total: sql<string>`sum(${expenses.amount})`,
-      })
+      .select()
       .from(expenses)
-      .leftJoin(
-        installments,
-        and(eq(installments.userId, expenses.userId), eq(installments.id, expenses.installmentId)),
-      )
       .where(
         and(
           eq(expenses.userId, this.userId),
           eq(expenses.card, true),
           sql`(${expenses.installmentId} is null or ${expenses.installmentNumber} >= 1)`,
+          only
+            ? sql`(${inArray(expenses.month, only.months)} or ${expenses.billMonth} = ${only.billMonth})`
+            : undefined,
         ),
-      )
-      .groupBy(expenses.month, sql`coalesce(${expenses.cardId}, ${installments.cardId})`);
+      );
+    return rows.map((row) => ({ month: row.month, expense: toExpense(row) }));
+  }
 
-    const lineTotals: CardBillTotal[] = rows.map((row) => ({
-      month: row.month,
-      cardId: row.cardId ?? UNASSIGNED_CARD_ID,
-      total: Number(row.total),
-    }));
-    return combineBillTotals(lineTotals, pendingCharges(plans, await this.launchedCharges()));
+  /**
+   * What every bill is worth, bill by bill (see `lib/budget/bill.ts`): each card expense on the bill
+   * it is on, plus the charges that have no expense line yet. An instalment line with no card of
+   * its own takes the plan's, which is what keeps old instalments out of the "Não informado" bill.
+   */
+  private async billTotals(plans: InstallmentPlan[], cardList: CreditCard[]): Promise<CardBillTotal[]> {
+    return billTotalsOf({
+      entries: await this.billEntries(),
+      plans,
+      cards: cardList,
+      launched: await this.launchedCharges(),
+    });
+  }
+
+  /**
+   * Everything on the bills due in `month`, every card's (and "Não informado", by the month of its
+   * purchases): the purchases, wherever they are in the budget, and the charges with no line yet.
+   */
+  async getBillLines(month: Month): Promise<BillLine[]> {
+    const [plans, cardList] = await Promise.all([this.listInstallments(), this.listCards()]);
+    // A purchase is on a bill due at most two months after it (a card that closes after its due
+    // day); an instalment line, the month of its charge or the one after.
+    const entries = await this.billEntries({
+      months: [shiftMonth(month, -2), shiftMonth(month, -1), month],
+      billMonth: month,
+    });
+    const byId = plansById(plans);
+    const withDays = entries.map((entry) => {
+      const plan = entry.expense.installmentId ? byId.get(entry.expense.installmentId) : undefined;
+      const purchaseDate = plan ? (plan.purchaseDate ?? plan.firstDebitDate) : undefined;
+      return purchaseDate ? { ...entry, expense: { ...entry.expense, purchaseDate } } : entry;
+    });
+    return billLines({ entries: withDays, plans, cards: cardList, month, launched: await this.launchedCharges() });
   }
 
   /** The expenses launched from a template ("Contas do mês"), each with its competence. */
@@ -409,10 +449,16 @@ export class PostgresWalletRepository implements WalletRepository {
   // Cards and their bills
   // -------------------------------------------------------------------------
 
+  /**
+   * Creates or edits a card. When its days change (closing, due, or the old "same/next month"),
+   * the purchases on bills already due or marked as paid are pinned to the bill they are on
+   * (`bill_month`), so a change only moves the open bill and the next ones — never a bill gone by.
+   */
   async saveCard(card: CreditCard): Promise<void> {
     const values = {
       name: card.name.trim(),
       dueDay: card.dueDay,
+      closingDay: card.closingDay ?? null,
       dueMonth: card.dueMonth,
       notifyEnabled: card.notifyEnabled,
       notifyBeforeDays: card.notifyBeforeDays,
@@ -427,8 +473,14 @@ export class PostgresWalletRepository implements WalletRepository {
     // The first card is always the default one; after that, only what the person asked for.
     const isDefault = card.isDefault || existing.length === 0 || (known?.isDefault === true && existing.length === 1);
     const position = known?.order ?? existing.length;
+    const daysChanged =
+      known !== undefined &&
+      (known.dueDay !== card.dueDay ||
+        (known.closingDay ?? null) !== (card.closingDay ?? null) ||
+        known.dueMonth !== card.dueMonth);
 
     await this.db.transaction(async (tx) => {
+      if (known && daysChanged) await this.pinPastBills(tx, known);
       await tx
         .insert(cards)
         .values({ userId: this.userId, id: card.id, position, isDefault, ...values })
@@ -440,6 +492,44 @@ export class PostgresWalletRepository implements WalletRepository {
           .where(and(eq(cards.userId, this.userId), sql`${cards.id} <> ${card.id}`));
       }
     });
+  }
+
+  /**
+   * Pins the purchases of `card` that are on a bill already due, or marked as paid, to that bill,
+   * before the card's days change: those bills stay exactly as they were.
+   */
+  private async pinPastBills(tx: Transaction, card: CreditCard): Promise<void> {
+    const today = todayISO();
+    const paid = new Set(
+      (
+        await tx
+          .select({ month: cardBillPayments.month })
+          .from(cardBillPayments)
+          .where(and(eq(cardBillPayments.userId, this.userId), eq(cardBillPayments.cardId, card.id)))
+      ).map((row) => row.month),
+    );
+    const rows = await tx
+      .select()
+      .from(expenses)
+      .where(
+        and(
+          eq(expenses.userId, this.userId),
+          eq(expenses.card, true),
+          eq(expenses.cardId, card.id),
+          isNull(expenses.installmentId),
+          isNull(expenses.billMonth),
+        ),
+      );
+    const cardsById = new Map([[card.id, card]]);
+    for (const row of rows) {
+      const bill = expenseBill({ month: row.month, expense: toExpense(row) }, new Map(), cardsById);
+      if (!bill) continue;
+      if (!paid.has(bill.month) && billDueDate(card, bill.month) >= today) continue;
+      await tx
+        .update(expenses)
+        .set({ billMonth: bill.month })
+        .where(and(eq(expenses.userId, this.userId), eq(expenses.month, row.month), eq(expenses.id, row.id)));
+    }
   }
 
   /**
@@ -455,9 +545,10 @@ export class PostgresWalletRepository implements WalletRepository {
       await tx
         .delete(cardBillPayments)
         .where(and(eq(cardBillPayments.userId, this.userId), eq(cardBillPayments.cardId, id)));
+      // In "Não informado" a purchase is on the bill of its own month: no bill of the card is kept.
       await tx
         .update(expenses)
-        .set(untie)
+        .set({ ...untie, billMonth: null })
         .where(and(eq(expenses.userId, this.userId), eq(expenses.cardId, id)));
       await tx
         .update(recurringExpenses)
@@ -520,7 +611,8 @@ export class PostgresWalletRepository implements WalletRepository {
   private async requireBill(cardId: string, month: Month): Promise<CardBill> {
     if (cardId !== UNASSIGNED_CARD_ID) await this.requireCard(cardId);
     const plans = await this.listInstallments();
-    const bill = cardBills(await this.listCards(), await this.billTotals(plans), [], todayISO()).find(
+    const cardList = await this.listCards();
+    const bill = cardBills(cardList, await this.billTotals(plans, cardList), [], todayISO()).find(
       (item) => item.cardId === cardId && item.month === month,
     );
     if (!bill) throw new HttpError(404, 'BILL_NOT_FOUND', 'Essa fatura não tem nada para pagar.');
@@ -695,13 +787,10 @@ export class PostgresWalletRepository implements WalletRepository {
     // Without tags in what was sent (an older client), the purchase keeps the ones it has — and so
     // do the charges rebuilt below.
     const cleaned = await this.budget.cleanTagIdsIn(tx, 'expense', sent.tagIds);
-    const [stored] =
-      cleaned === undefined
-        ? await tx
-            .select({ tagIds: installments.tagIds })
-            .from(installments)
-            .where(and(eq(installments.userId, this.userId), eq(installments.id, sent.id)))
-        : [];
+    const [stored] = await tx
+      .select({ tagIds: installments.tagIds, billOffset: installments.billOffset })
+      .from(installments)
+      .where(and(eq(installments.userId, this.userId), eq(installments.id, sent.id)));
     const tagIds = cleaned ?? stored?.tagIds ?? [];
     const plan: InstallmentPlan = { ...sent, ...(tagIds.length > 0 ? { tagIds } : { tagIds: undefined }) };
     const values = {
@@ -717,6 +806,8 @@ export class PostgresWalletRepository implements WalletRepository {
       cardId: plan.cardId ?? null,
       paidCount: plan.paidCount ?? 0,
       advancedCount: plan.advancedCount ?? 0,
+      // Absent (a client that does not know it) keeps what the purchase has.
+      billOffset: plan.billOffset ?? stored?.billOffset ?? 0,
     };
 
     await this.requireOpenMonthsForPlan(tx, plan);

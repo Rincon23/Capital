@@ -95,7 +95,10 @@ export function InstallmentFormSheet({
   });
   const [installment, setInstallment] = useState({
     count: String(prefill?.count ?? 10),
-    firstDebitDate: prefill?.firstDebitDate ?? (defaultCard ? nextChargeDate(defaultCard) : today),
+    // The bill of the purchase's day on that card (see `nextChargeDate`).
+    firstDebitDate:
+      prefill?.firstDebitDate ??
+      (defaultCard ? nextChargeDate(defaultCard, prefill?.purchaseDate ?? today) : today),
     accounting: (prefill?.accounting ?? 'upfront') as InstallmentAccounting,
   });
   const [tagIds, setTagIds] = useState<string[]>(prefill?.tagIds ?? []);
@@ -106,6 +109,16 @@ export function InstallmentFormSheet({
   const [errors, setErrors] = useState<string[]>([]);
   const [closed, setClosed] = useState<Month[] | null>(null);
   const [saving, setSaving] = useState(false);
+
+  /**
+   * A new purchase: changing its day or card moves the first charge to the bill they give. One
+   * already registered keeps the charges it has (the person changes them in "Primeira cobrança").
+   */
+  function followCharge(day: string, card: string | undefined) {
+    if (plan || !/^\d{4}-\d{2}-\d{2}$/.test(day)) return;
+    const chosen = card ? cards.find((item) => item.id === card) : undefined;
+    setInstallment((current) => ({ ...current, firstDebitDate: chosen ? nextChargeDate(chosen, day) : day }));
+  }
 
   const parsedTotal = parseAmountInput(total);
   const count = Number.parseInt(installment.count, 10);
@@ -228,7 +241,10 @@ export function InstallmentFormSheet({
           <input
             type="date"
             value={purchaseDate}
-            onChange={(event) => setPurchaseDate(event.target.value)}
+            onChange={(event) => {
+              setPurchaseDate(event.target.value);
+              followCharge(event.target.value, cardId);
+            }}
             className={INPUT}
           />
           <span className="text-muted text-xs">Pode ser de meses atrás: é o dia em que você comprou.</span>
@@ -242,7 +258,14 @@ export function InstallmentFormSheet({
           showReimbursable={showReimbursable}
         />
 
-        <CardPicker cards={cards} value={cardId} onChange={setCardId} />
+        <CardPicker
+          cards={cards}
+          value={cardId}
+          onChange={(id) => {
+            setCardId(id);
+            followCharge(purchaseDate, id);
+          }}
+        />
 
         <InstallmentOptions
           value={installment}

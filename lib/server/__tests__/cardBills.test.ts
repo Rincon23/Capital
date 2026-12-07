@@ -7,7 +7,7 @@ import { migrate } from 'drizzle-orm/pglite/migrator';
 import { eq } from 'drizzle-orm';
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { zonedInstant } from '@/lib/reminders';
-import { currentMonthKey, UNASSIGNED_CARD_ID, type CreditCard, type Expense } from '@/lib/budget';
+import { currentMonthKey, nextMonth, UNASSIGNED_CARD_ID, type CreditCard, type Expense } from '@/lib/budget';
 import { PostgresBudgetRepository } from '../budgetRepository';
 import { runCardBillsJob } from '../cardBills';
 import * as schema from '../db/schema';
@@ -115,7 +115,8 @@ describe('faturas dos cartões', () => {
       ]),
     );
 
-    await wallet.payBill({ cardId: 'nubank', month });
+    // A fatura leva o nome do mês em que vence: as compras deste mês vencem no próximo.
+    await wallet.payBill({ cardId: 'nubank', month: nextMonth(month) });
     const paid = await wallet.getSnapshot();
     // A "Não informado" continua lá: ela também só sai quando for marcada como paga.
     expect(paid.cash.report.cardDebt).toBe(-300);
@@ -133,7 +134,7 @@ describe('faturas dos cartões', () => {
     const { wallet, budget } = await newAccount();
     await wallet.saveCard(card());
     await purchase(budget, month, 150, 'nubank');
-    await wallet.payBill({ cardId: 'nubank', month });
+    await wallet.payBill({ cardId: 'nubank', month: nextMonth(month) });
 
     await wallet.deleteCard('nubank');
     const snapshot = await wallet.getSnapshot();
@@ -156,7 +157,8 @@ describe('faturas dos cartões', () => {
 describe('avisos da fatura', () => {
   it('avisa 1 dia antes, no dia e depois insiste, sempre pela data já adiada do fim de semana', async () => {
     const { id, wallet, budget } = await newAccount();
-    // A fatura de julho vence no dia 1º de agosto de 2026, um sábado: passa para segunda, 03/08.
+    // As compras de julho vão para a fatura de agosto, que vence no dia 1º, um sábado: passa para
+    // segunda, 03/08.
     await wallet.saveCard(card({ dueDay: 1 }));
     await purchase(budget, '2026-07', 1000, 'nubank');
 
@@ -183,7 +185,7 @@ describe('avisos da fatura', () => {
     expect(payloads[2].message.title).toBe('💳 Fatura do Nubank');
 
     // Paga: nada mais é enviado.
-    await wallet.payBill({ cardId: 'nubank', month: '2026-07' });
+    await wallet.payBill({ cardId: 'nubank', month: '2026-08' });
     await run('2026-08-05', '2026-08-06');
     expect(payloads).toHaveLength(3);
   });

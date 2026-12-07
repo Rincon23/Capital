@@ -103,8 +103,8 @@ export const MODULE_TOURS: Record<ModuleKey, TourStepDefinition[]> = {
     {
       route: card,
       anchor: 'cartao-fatura',
-      title: 'A fatura do mês',
-      description: 'Quanto vem e quando vence. Sai só com Fatura paga.',
+      title: 'A fatura de cada cartão',
+      description: 'Leva o nome do mês em que vence. Sai só com Fatura paga.',
       side: 'bottom',
     },
     {
@@ -118,7 +118,7 @@ export const MODULE_TOURS: Record<ModuleKey, TourStepDefinition[]> = {
       route: () => `${card()}?aba=cartoes`,
       anchor: 'cartao-aba-cartoes',
       title: 'Seus cartões',
-      description: 'Nome, vencimento e aviso de cada cartão.',
+      description: 'Quando vence, quando fecha e o aviso de cada cartão.',
       side: 'bottom',
     },
     {

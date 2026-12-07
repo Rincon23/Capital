@@ -109,13 +109,13 @@ describe('parcelados da planilha em 15/09/2026 (fixtures da spec §9)', () => {
   });
 
   it('fecha a dívida dos parcelados em −3.093,20', () => {
-    expectMoney(installmentDebt(PLANS, MONTH), -3093.2);
+    expectMoney(installmentDebt(PLANS, () => MONTH), -3093.2);
   });
 
   it('não conta a parcela da competência corrente: ela já está na fatura do mês', () => {
     // Vence dia 20, ainda à frente de hoje, mas dentro de setembro: é fatura, não dívida futura.
     const sofa = plan('x', 'Sofá', '2026-09-20', 2, 200);
-    expectMoney(installmentDebt([sofa], MONTH), -100);
+    expectMoney(installmentDebt([sofa], () => MONTH), -100);
   });
 });
 
@@ -190,7 +190,7 @@ describe('reserva investida e caixa em 15/09/2026 (fixtures da spec §9)', () =>
       },
       investedReserve: summary.freeValue,
       cardDebt: -728.42,
-      installmentDebt: installmentDebt(PLANS, TODAY),
+      installmentDebt: installmentDebt(PLANS, () => MONTH),
       cardMonth: '2026-09',
     });
 

@@ -1,4 +1,5 @@
-import { formatMonthLabel } from './date';
+import { UNASSIGNED_CARD_ID } from './cards';
+import { formatMonthLabel, shiftMonth } from './date';
 import { round2 } from './money';
 import type { Expense, InstallmentPlan, Month } from './types';
 
@@ -198,19 +199,21 @@ export function expenseDayLabel(expense: Pick<Expense, 'date' | 'purchaseDate'>)
 }
 
 /**
- * What the instalment plans still owe, as a negative number: every charge of a competence
- * **later** than the current one, whether or not it already became an expense line.
+ * What the instalment plans still owe, as a negative number: every charge on a bill **after** the
+ * open bill of its card (`openOf`, see `openBillMonthOf`), whether or not it already became an
+ * expense line.
  *
- * The cut is the competence, not today's date, because everything up to the current competence
- * is already part of a card bill (`cardBills`), and the Reserva de emergência adds the two up —
- * so each real is counted once: open bills + what the instalments will still bring.
+ * The cut is the open bill, not today's date, because everything up to it is already part of a
+ * card bill (`cardBills`), and the Reserva de emergência adds the two up — so each real is counted
+ * once: open bills + what the instalments will still bring.
  */
-export function installmentDebt(plans: InstallmentPlan[], currentMonth: Month): number {
+export function installmentDebt(plans: InstallmentPlan[], openOf: (cardId: string) => Month): number {
   let total = 0;
   for (const plan of plans) {
     const amount = installmentAmount(plan);
+    const open = openOf(plan.cardId ?? UNASSIGNED_CARD_ID);
     for (const dueDate of activeDueDates(plan)) {
-      if (dueDate.slice(0, 7) > currentMonth) total += amount;
+      if (shiftMonth(dueDate.slice(0, 7), plan.billOffset ?? 0) > open) total += amount;
     }
   }
   return -round2(total);

@@ -110,7 +110,7 @@ function toIncome(row: IncomeRow): Income {
 const TAG_PER_ENTRY = TAG_LIMITS.perEntry;
 const oneTag = (id: string) => sql`${JSON.stringify([id])}::jsonb`;
 
-function toExpense(row: ExpenseRow): Expense {
+export function toExpense(row: ExpenseRow): Expense {
   const expense: Expense = {
     id: row.id,
     categoryKind: row.categoryKind,
@@ -127,6 +127,7 @@ function toExpense(row: ExpenseRow): Expense {
   if (row.reimbursedAt) expense.reimbursedAt = row.reimbursedAt.toISOString();
   if (row.recurringId) expense.recurringId = row.recurringId;
   if (row.tagIds.length > 0) expense.tagIds = row.tagIds;
+  if (row.billMonth) expense.billMonth = row.billMonth;
   return expense;
 }
 
@@ -153,6 +154,8 @@ function expenseValues(month: Month, expense: Expense, tagIds?: string[]) {
     reimbursedAt:
       expense.categoryKind === 'reimbursable' && expense.reimbursedAt ? new Date(expense.reimbursedAt) : null,
     recurringId: expense.recurringId ?? null,
+    // Only a purchase on the card is on a bill (an instalment line's comes from its plan).
+    billMonth: expense.singleInstallmentCard === true && !expense.installmentId ? (expense.billMonth ?? null) : null,
   };
 }
 

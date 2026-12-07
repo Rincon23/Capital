@@ -13,6 +13,11 @@ export interface CardBillAction {
   userId: string;
   cardId: string;
   month: string;
+  /**
+   * Issued before the bills were named by the month they are due (2026-12-06): its month is the
+   * month of the purchases, which on a card due "no mês seguinte" is now the next month.
+   */
+  legacy?: boolean;
 }
 
 interface Payload {
@@ -21,6 +26,8 @@ interface Payload {
   m: string;
   /** Expiry, in epoch seconds. */
   e: number;
+  /** 1: `m` is the month the bill is due (every token since 2026-12-06). */
+  b?: number;
 }
 
 function secret(): string | null {
@@ -41,6 +48,7 @@ export function signCardBillAction(action: CardBillAction, now: Date = new Date(
     c: action.cardId,
     m: action.month,
     e: Math.floor((now.getTime() + CARD_ACTION_TOKEN_TTL_MS) / 1000),
+    b: 1,
   };
   const data = Buffer.from(JSON.stringify(payload)).toString('base64url');
   return `${data}.${sign(data, key)}`;
@@ -76,5 +84,8 @@ export function verifyCardBillAction(token: string, now: Date = new Date()): Ver
     return { ok: false, reason: 'invalid' };
   }
   if (payload.e * 1000 < now.getTime()) return { ok: false, reason: 'expired' };
-  return { ok: true, action: { userId: payload.u, cardId: payload.c, month: payload.m } };
+  return {
+    ok: true,
+    action: { userId: payload.u, cardId: payload.c, month: payload.m, ...(payload.b === 1 ? {} : { legacy: true }) },
+  };
 }
