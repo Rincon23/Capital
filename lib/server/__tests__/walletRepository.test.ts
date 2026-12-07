@@ -269,7 +269,7 @@ describe('PostgresWalletRepository', () => {
 
     const snapshot = await wallet.getSnapshot();
     expect(snapshot.investments.buckets[0].quotas).toBeCloseTo(2.5, 8);
-    expect(snapshot.investments.freeQuotas).toBeCloseTo(47.5, 8);
+    expect(snapshot.investments.assets[0].freeQuotas).toBeCloseTo(47.5, 8);
     expect(snapshot.investments.freeValue).toBe(4750);
 
     const data = await budget.getMonth(month);
@@ -296,13 +296,74 @@ describe('PostgresWalletRepository', () => {
 
     const snapshot = await wallet.getSnapshot();
     expect(snapshot.investments.buckets[0].quotas).toBeCloseTo(1.5, 8);
-    expect(snapshot.investments.freeQuotas).toBeCloseTo(48.5, 8);
+    expect(snapshot.investments.assets[0].freeQuotas).toBeCloseTo(48.5, 8);
 
     const data = await budget.getMonth(month);
     const estorno = data?.expenses.find((e) => e.amount < 0);
     expect(estorno).toMatchObject({ description: 'AUPO11 (retirada)', amount: -100, topicId: metas });
     // O que ficou guardado é o que a categoria do orçamento mostra como gasto.
     expect(computeMonthSummary(data!).topics.find((t) => t.topicId === metas)?.spent).toBe(150);
+  });
+
+  it('several investments: each parte holds quotas of one, and Separar uses its own quota', async () => {
+    const { budget, wallet } = await newAccount();
+    const metas = await topicId(budget, 'Metas');
+    const month = currentMonthKey();
+    await setPrice('AUPO11', 100);
+    await setPrice('CVM:12345678000190', 2.5);
+    await wallet.saveAsset({ id: 'aupo', name: 'AUPO11', ticker: 'aupo11', quotas: 10 });
+    await wallet.saveAsset({ id: 'fundo', name: 'Fundo', cnpj: '12.345.678/0001-90', quotas: 1000 });
+    await wallet.saveBucket({ id: 'b1', name: 'Curso', topicId: metas, assetId: 'fundo', quotas: 0 });
+
+    await wallet.allocate({ bucketId: 'b1', amount: 250, month, date: todayISO() });
+
+    const { investments, cash } = await wallet.getSnapshot();
+    const fund = investments.assets.find((asset) => asset.id === 'fundo')!;
+    expect(fund).toMatchObject({ cnpj: '12345678000190', priceSource: 'cvm', value: 2500, freeValue: 2250 });
+    expect(investments.buckets[0]).toMatchObject({ assetId: 'fundo', quotas: 100, value: 250, assetName: 'Fundo' });
+    expect(investments.totalValue).toBe(3500);
+    expect(cash.report.investedReserve).toBe(3250);
+    expect((await budget.getMonth(month))?.expenses[0]).toMatchObject({ description: 'Fundo', amount: 250 });
+  });
+
+  it('only a balance: counts whole, takes no partes; deleting an investment takes its partes', async () => {
+    const { budget, wallet } = await newAccount();
+    await wallet.saveAsset({ id: 'prev', name: 'Previdência', quotas: null, manualValue: 5000 });
+    await expect(
+      wallet.saveBucket({ id: 'b1', name: 'Viagem', topicId: await topicId(budget), assetId: 'prev', quotas: 1 }),
+    ).rejects.toThrow(/cotas/);
+    expect((await wallet.getSnapshot()).investments.freeValue).toBe(5000);
+
+    await wallet.saveAsset({ id: 'fii', name: 'Fundo', quotas: 10, manualPrice: 50 });
+    await wallet.saveBucket({ id: 'b2', name: 'Viagem', topicId: await topicId(budget), assetId: 'fii', quotas: 2 });
+    await expect(wallet.saveAsset({ id: 'fii', name: 'Fundo', quotas: null, manualValue: 1 })).rejects.toThrow(
+      /informe as cotas/,
+    );
+    await wallet.tradeAssetQuotas('fii', 5);
+    expect((await wallet.getSnapshot()).investments.assets[1]).toMatchObject({ heldQuotas: 15, value: 750 });
+
+    await wallet.deleteAsset('fii');
+    const { investments } = await wallet.getSnapshot();
+    expect(investments.assets.map((asset) => asset.id)).toEqual(['prev']);
+    expect(investments.buckets).toEqual([]);
+  });
+
+  it('onde está a sua reserva: places typed or not informed, summed in the report', async () => {
+    const { wallet } = await newAccount();
+    await wallet.savePlace({ id: 'p1', name: 'Nubank – Caixinha', amount: 2500.4 });
+    await wallet.savePlace({ id: 'p2', name: 'Em casa', amount: null });
+    await wallet.savePlace({ id: 'p1', name: 'Caixinha', amount: 3000 });
+
+    let { cash } = await wallet.getSnapshot();
+    expect(cash.places.map((place) => [place.name, place.value])).toEqual([
+      ['Caixinha', 3000],
+      ['Em casa', null],
+    ]);
+    expect(cash.report.reserveAccount).toBe(3000);
+
+    await wallet.deletePlace('p1');
+    ({ cash } = await wallet.getSnapshot());
+    expect(cash.report.reserveAccount).toBe(0);
   });
 
   it('refuses to take out of a bucket more than it holds', async () => {
@@ -380,8 +441,8 @@ describe('PostgresWalletRepository', () => {
   it('plano da reserva: a parcela vira gasto do mês e anda com o plano', async () => {
     const { budget, wallet } = await newAccount();
     const month = currentMonthKey();
+    await wallet.savePlace({ id: 'p1', name: 'Conta', amount: 1000 });
     await wallet.saveCashSettings({
-      reserveAccountAmount: 1000,
       emergencyCosts: [{ label: 'Aluguel', amount: 1500 }],
       reserveMultiplier: 6,
     });
@@ -409,9 +470,9 @@ describe('PostgresWalletRepository', () => {
       done: false,
     });
     // O plano acompanha o compromisso, não o cofre: onde o dinheiro fica continua sendo a pessoa
-    // quem diz, na reserva em conta e nas cotas.
-    expect(snapshot.cash.settings.reserveAccountAmount).toBe(1000);
-    expect(snapshot.investments.totalQuotas).toBe(0);
+    // quem diz, em "Onde está a sua reserva" e nas cotas.
+    expect(snapshot.cash.places.map((place) => place.value)).toEqual([1000]);
+    expect(snapshot.investments.assets).toEqual([]);
 
     const data = await budget.getMonth(month);
     expect(data?.expenses[0]).toMatchObject({
@@ -479,15 +540,45 @@ describe('PostgresWalletRepository', () => {
 
     const { investments } = await wallet.getSnapshot();
 
-    expect(investments.price).toBe(183.72);
-    expect(investments.source).toBe('b3');
-    expect(investments.assetName).toBe('ISHARES BOVACI');
+    expect(investments.assets[0].price).toBe(183.72);
+    expect(investments.assets[0].priceSource).toBe('b3');
+    expect(investments.assets[0].marketName).toBe('ISHARES BOVACI');
     expect(investments.totalValue).toBe(1837.2);
     expect(String(fetchMock.mock.calls[0][0])).toBe('http://invest:3000/api/internal/quotes');
 
     // Fresh now: opening the Carteira again does not ask the sources again.
     await wallet.getSnapshot();
     expect(fetchMock).toHaveBeenCalledTimes(1);
+    vi.unstubAllEnvs();
+  });
+
+  it('asks the quote service for a fund by its CNPJ, and shows the day of the CVM quota', async () => {
+    vi.stubEnv('QUOTES_SERVICE_TOKEN', 'segredo-de-teste-123');
+    vi.stubEnv('QUOTES_SERVICE_URL', 'http://invest:3000');
+    const { wallet } = await newAccount();
+    await wallet.saveAsset({ id: 'fundo', name: 'Fundo', cnpj: '00.812.433/0001-41', quotas: 1000, manualPrice: 15 });
+    const fetchMock = vi.fn<(url: string, init?: RequestInit) => Promise<Response>>(
+      async () =>
+        new Response(
+          JSON.stringify({
+            quotes: [{ ticker: 'CVM:00812433000141', price: 15.237021, quoteDate: '2026-12-04', source: 'cvm' }],
+            missing: [],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        ),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+
+    const { investments } = await wallet.getSnapshot();
+
+    expect(JSON.parse(String(fetchMock.mock.calls[0][1]?.body))).toEqual({ tickers: ['CVM:00812433000141'] });
+    expect(investments.assets[0]).toMatchObject({
+      priceSource: 'cvm',
+      price: 15.237021,
+      priceAt: '2026-12-04',
+      waitingMarket: false,
+      value: 15237.02,
+    });
     vi.unstubAllEnvs();
   });
 
@@ -498,8 +589,8 @@ describe('PostgresWalletRepository', () => {
     await setPrice('HGLG11', 150, new Date(Date.now() - 60 * 60_000));
     // The default fetch mock rejects: B3 and Yahoo are both "down".
     const { investments } = await holder.wallet.getSnapshot();
-    expect(investments.price).toBe(150);
-    expect(investments.stale).toBe(true);
+    expect(investments.assets[0].price).toBe(150);
+    expect(investments.assets[0].stale).toBe(true);
 
     const fetchMock = vi.fn();
     vi.stubGlobal('fetch', fetchMock);
@@ -515,7 +606,7 @@ describe('PostgresWalletRepository', () => {
 
     await expect(
       wallet.allocate({ bucketId: 'b1', amount: 10, month: currentMonthKey(), date: todayISO() }),
-    ).rejects.toThrow(/cotação/i);
+    ).rejects.toThrow(/sem a cota/i);
     await expect(wallet.tradeQuotas(-1)).rejects.toThrow(/cotas/i);
   });
 
@@ -524,8 +615,8 @@ describe('PostgresWalletRepository', () => {
     const month = currentMonthKey();
     await setPrice('AUPO11', 10);
     await wallet.tradeQuotas(100);
+    await wallet.savePlace({ id: 'p1', name: 'Caixinha', amount: 1000 });
     await wallet.saveCashSettings({
-      reserveAccountAmount: 1000,
       emergencyCosts: [
         { label: 'Contas', amount: 900 },
         { label: 'Faculdade', amount: 500 },

@@ -3,15 +3,18 @@ import { requireBanksAccess } from '@/lib/server/banks/access';
 import { apiRoute, readJson } from '@/lib/server/http';
 import { bankReserveSchema } from '@/lib/server/validation';
 
-/** What can feed the Reserva (accounts and investments, bank by bank) and what is marked. */
+/**
+ * What the Reserva can follow (accounts and investments, bank by bank), and which a place of "Onde
+ * está a sua reserva" or an investment of the Reserva investida already follows.
+ */
 export const GET = apiRoute(async ({ banks, access }): Promise<BankReserve> => {
   requireBanksAccess(await access());
   return banks.reserve();
 });
 
 /**
- * Marks what feeds the Reserva and writes its sum as "Reserva em conta" right away. Nothing marked
- * goes back to typing it (the value stays as it was).
+ * From before "Onde está a sua reserva" (an app still in cache): these accounts and investments
+ * become the places that follow a bank, valued right away.
  */
 export const PUT = apiRoute(async ({ request, banks, access }): Promise<BankReserve> => {
   requireBanksAccess(await access());

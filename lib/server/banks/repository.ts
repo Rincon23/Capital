@@ -50,10 +50,11 @@ import {
   bankKeys,
   bankSettings,
   bankTransactions,
-  cashSettings,
   expenses,
   incomes,
   installments,
+  reserveAssets,
+  reservePlaces,
 } from '../db/schema';
 import type { Database } from '../db/types';
 import { HttpError } from '../httpError';
@@ -331,7 +332,11 @@ export class PostgresBanksRepository {
     });
   }
 
-  /** What can feed the Reserva, bank by bank, and the sum of what the person marked. */
+  /**
+   * What the Reserva can follow, bank by bank: the accounts and the investments, each saying
+   * whether a place of "Onde está a sua reserva" follows it (`marked`) or an investment of the
+   * Reserva investida does (`invested`) — nothing counts twice. `total` sums the marked balances.
+   */
   async reserve(): Promise<BankReserve> {
     const connections = await this.db
       .select()
@@ -348,6 +353,17 @@ export class PostgresBanksRepository {
       .from(bankInvestments)
       .where(eq(bankInvestments.userId, this.userId))
       .orderBy(asc(bankInvestments.name));
+    const places = await this.db
+      .select({ account: reservePlaces.bankAccountId, investment: reservePlaces.bankInvestmentId })
+      .from(reservePlaces)
+      .where(eq(reservePlaces.userId, this.userId));
+    const assets = await this.db
+      .select({ investment: reserveAssets.bankInvestmentId })
+      .from(reserveAssets)
+      .where(and(eq(reserveAssets.userId, this.userId), isNotNull(reserveAssets.bankInvestmentId)));
+    const markedAccounts = new Set(places.map((row) => row.account).filter(Boolean));
+    const markedInvestments = new Set(places.map((row) => row.investment).filter(Boolean));
+    const invested = new Set(assets.map((row) => row.investment));
 
     let total: number | null = null;
     const add = (marked: boolean, balance: number | null) => {
@@ -358,7 +374,8 @@ export class PostgresBanksRepository {
         ...accounts
           .filter((account) => account.itemId === connection.itemId)
           .map((account) => {
-            add(account.feedsReserve, account.balance);
+            const marked = markedAccounts.has(account.accountId);
+            add(marked, account.balance);
             return {
               id: account.accountId,
               kind: 'account' as const,
@@ -366,13 +383,16 @@ export class PostgresBanksRepository {
               detail: account.kind === 'savings' ? 'poupança' : 'conta',
               usual: true,
               balance: account.balance,
-              marked: account.feedsReserve,
+              marked,
+              invested: false,
             };
           }),
         ...investments
           .filter((investment) => investment.itemId === connection.itemId)
           .map((investment) => {
-            add(investment.feedsReserve, investment.balance);
+            const marked = markedInvestments.has(investment.investmentId);
+            add(marked, investment.balance);
+            const quotaValue = investment.details?.value;
             return {
               id: investment.investmentId,
               kind: 'investment' as const,
@@ -380,7 +400,12 @@ export class PostgresBanksRepository {
               detail: investmentLabel(investment.type, investment.subtype),
               usual: isUsualReserve(investment.type),
               balance: investment.balance,
-              marked: investment.feedsReserve,
+              marked,
+              invested: invested.has(investment.investmentId),
+              code: investment.code,
+              type: investment.type,
+              quantity: investment.quantity,
+              quotaValue: typeof quotaValue === 'number' && quotaValue > 0 ? quotaValue : null,
             };
           }),
       ];
@@ -395,34 +420,90 @@ export class PostgresBanksRepository {
     return { banks: banks.filter((bank) => bank.sources.length > 0), total };
   }
 
-  /** Marks exactly these accounts and investments as the reserve (none: back to typing it). */
+  /**
+   * From before "Onde está a sua reserva" (an app still in cache): exactly these accounts and
+   * investments become the places that follow a bank (none: no place follows one). An investment
+   * already in the Reserva investida is left out: it never counts twice.
+   */
   async setReserveSources(accountIds: string[], investmentIds: string[]): Promise<void> {
+    const { banks } = await this.reserve();
+    const sources = banks.flatMap((bank) => bank.sources);
     await this.db.transaction(async (tx) => {
-      await tx
-        .update(bankAccounts)
-        .set({ feedsReserve: accountIds.length ? inArray(bankAccounts.accountId, accountIds) : sql`false` })
-        .where(eq(bankAccounts.userId, this.userId));
-      await tx
-        .update(bankInvestments)
-        .set({
-          feedsReserve: investmentIds.length ? inArray(bankInvestments.investmentId, investmentIds) : sql`false`,
-        })
-        .where(eq(bankInvestments.userId, this.userId));
+      const current = await tx
+        .select()
+        .from(reservePlaces)
+        .where(
+          and(
+            eq(reservePlaces.userId, this.userId),
+            or(isNotNull(reservePlaces.bankAccountId), isNotNull(reservePlaces.bankInvestmentId)),
+          ),
+        );
+      const wanted = new Set([...accountIds, ...investmentIds]);
+      const gone = current.filter((place) => !wanted.has(place.bankAccountId ?? place.bankInvestmentId ?? ''));
+      if (gone.length > 0) {
+        await tx.delete(reservePlaces).where(
+          and(
+            eq(reservePlaces.userId, this.userId),
+            inArray(
+              reservePlaces.id,
+              gone.map((place) => place.id),
+            ),
+          ),
+        );
+      }
+      const have = new Set(current.map((place) => place.bankAccountId ?? place.bankInvestmentId));
+      const [last] = await tx
+        .select({ position: sql<number | null>`max(${reservePlaces.position})` })
+        .from(reservePlaces)
+        .where(eq(reservePlaces.userId, this.userId));
+      let position = (last?.position ?? -1) + 1;
+      for (const source of sources) {
+        if (!wanted.has(source.id) || have.has(source.id) || source.invested) continue;
+        await tx.insert(reservePlaces).values({
+          userId: this.userId,
+          id: `banco-${source.id}`,
+          name: source.name,
+          amount: source.balance,
+          amountAt: new Date(),
+          ...(source.kind === 'account' ? { bankAccountId: source.id } : { bankInvestmentId: source.id }),
+          position: position++,
+        });
+      }
     });
   }
 
   /**
-   * Writes the sum of the marked balances as the Reserva's "Reserva em conta". Nothing marked:
-   * nothing is written (the person types it). Answers what was written.
+   * After a read: the places and investments of the Reserva that follow a bank keep its last
+   * balance and quotas, for when the bank is gone. Answers the sum of the places that follow one
+   * (null: none does).
    */
   async writeReserve(): Promise<number | null> {
-    const { total } = await this.reserve();
-    if (total === null) return null;
-    await this.db
-      .insert(cashSettings)
-      .values({ userId: this.userId, reserveAccountAmount: total })
-      .onConflictDoUpdate({ target: cashSettings.userId, set: { reserveAccountAmount: total } });
-    return total;
+    await this.db.execute(sql`
+      update reserve_places as p set amount = a.balance, amount_at = coalesce(a.balance_at, now())
+      from bank_accounts as a
+      where p.user_id = ${this.userId} and a.user_id = p.user_id and a.account_id = p.bank_account_id
+        and a.balance is not null`);
+    await this.db.execute(sql`
+      update reserve_places as p set amount = i.balance, amount_at = coalesce(i.balance_at, now())
+      from bank_investments as i
+      where p.user_id = ${this.userId} and i.user_id = p.user_id and i.investment_id = p.bank_investment_id
+        and i.balance is not null`);
+    await this.db.execute(sql`
+      update reserve_assets as r set quotas = i.quantity
+      from bank_investments as i
+      where r.user_id = ${this.userId} and i.user_id = r.user_id and i.investment_id = r.bank_investment_id
+        and i.quantity is not null and i.quantity > 0`);
+    const rows = await this.db
+      .select({ amount: reservePlaces.amount })
+      .from(reservePlaces)
+      .where(
+        and(
+          eq(reservePlaces.userId, this.userId),
+          or(isNotNull(reservePlaces.bankAccountId), isNotNull(reservePlaces.bankInvestmentId)),
+        ),
+      );
+    if (rows.length === 0) return null;
+    return round2(rows.reduce((total, row) => total + (row.amount ?? 0), 0));
   }
 
   /** What to alert about (the defaults until the person changes anything). */

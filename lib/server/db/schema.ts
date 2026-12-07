@@ -21,6 +21,7 @@ import {
   text,
   timestamp,
   unique,
+  uniqueIndex,
   uuid,
 } from 'drizzle-orm/pg-core';
 import type {
@@ -591,7 +592,84 @@ export const reserveContributions = pgTable(
   (t) => [primaryKey({ columns: [t.userId, t.id] })],
 );
 
-/** One row per user: the ticker used as an invested reserve and how many quotas are held. */
+/**
+ * "Onde está a sua reserva": each place the emergency reserve is kept (an account, a "Caixinha",
+ * cash at home), with a name. Typed (`amount`, which may be "não informado") or tied to one
+ * account or investment a bank sent: then the value follows the bank's balance, and `amount` keeps
+ * the last one that came, for when the bank is gone. Replaced the single "Reserva em conta" number
+ * (`cash_settings.reserve_account_amount`) and the `feeds_reserve` marks on 2026-12-07.
+ */
+export const reservePlaces = pgTable(
+  'reserve_places',
+  {
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => user.id, { onDelete: 'cascade' }),
+    id: text('id').notNull(),
+    name: text('name').notNull(),
+    amount: numeric('amount', { mode: 'number' }),
+    /** When `amount` was typed, or last came from the bank. */
+    amountAt: timestamp('amount_at', { withTimezone: true }),
+    bankAccountId: text('bank_account_id'),
+    bankInvestmentId: text('bank_investment_id'),
+    position: integer('position').notNull(),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.userId, t.id] }),
+    // The same account never counts twice.
+    uniqueIndex('reserve_places_bank_account').on(t.userId, t.bankAccountId).where(sql`${t.bankAccountId} is not null`),
+    uniqueIndex('reserve_places_bank_investment')
+      .on(t.userId, t.bankInvestmentId)
+      .where(sql`${t.bankInvestmentId} is not null`),
+  ],
+);
+
+/**
+ * The investments of the Reserva investida (since 2026-12-07 there can be several: AUPO11, a fund
+ * that is not on B3…). The price of one quota comes from B3 (`ticker`), from the CVM by the fund's
+ * CNPJ (`cnpj`), from the bank (`bank_investment_id`) or as typed (`manual_price`); the quotas, as
+ * typed or from the bank. Without quotas ("não sei") it is only a balance: `manual_value` or the
+ * bank's. Replaced `investment_reserves`, whose row became the first investment.
+ */
+export const reserveAssets = pgTable(
+  'reserve_assets',
+  {
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => user.id, { onDelete: 'cascade' }),
+    id: text('id').notNull(),
+    name: text('name').notNull(),
+    /** B3 code, upper case ("AUPO11"). */
+    ticker: text('ticker'),
+    /** The fund's CNPJ, digits only. */
+    cnpj: text('cnpj'),
+    bankInvestmentId: text('bank_investment_id'),
+    /** Quotas held, as typed; null: not known (the investment is only a balance). */
+    quotas: numeric('quotas', { precision: 18, scale: 8, mode: 'number' }),
+    /** The value of one quota, as typed (used while no source has one). */
+    manualPrice: numeric('manual_price', { mode: 'number' }),
+    /** The balance, as typed, when the quotas are not known. */
+    manualValue: numeric('manual_value', { mode: 'number' }),
+    /** When the typed value or price was last changed. */
+    manualAt: timestamp('manual_at', { withTimezone: true }),
+    position: integer('position').notNull(),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.userId, t.id] }),
+    uniqueIndex('reserve_assets_bank_investment')
+      .on(t.userId, t.bankInvestmentId)
+      .where(sql`${t.bankInvestmentId} is not null`),
+  ],
+);
+
+/**
+ * One row per user: the ticker used as an invested reserve and how many quotas are held. Nothing
+ * reads it since 2026-12-07: it became the first row of `reserve_assets` (reserveAssetsMigration).
+ */
 export const investmentReserves = pgTable('investment_reserves', {
   userId: uuid('user_id')
     .primaryKey()
@@ -603,7 +681,7 @@ export const investmentReserves = pgTable('investment_reserves', {
   updatedAt: updatedAt(),
 });
 
-/** Quotas of the reserve earmarked for a topic (shown as "categoria" in the app). */
+/** Quotas of one investment of the reserve earmarked for a topic (a "parte da reserva" in the app). */
 export const investmentBuckets = pgTable(
   'investment_buckets',
   {
@@ -613,6 +691,8 @@ export const investmentBuckets = pgTable(
     id: text('id').notNull(),
     name: text('name').notNull(),
     topicId: text('topic_id'),
+    /** The investment (`reserve_assets.id`) whose quotas these are. */
+    assetId: text('asset_id'),
     quotas: numeric('quotas', { precision: 18, scale: 8, mode: 'number' }).notNull().default(0),
     position: integer('position').notNull(),
     createdAt: createdAt(),
@@ -622,16 +702,18 @@ export const investmentBuckets = pgTable(
 );
 
 /**
- * Last known price per ticker (B3 code, no ".SA"). Global — a price is not personal — so a
- * portfolio with many assets shares the cache with every account.
+ * Last known price per ticker (B3 code, no ".SA"; a fund by its CNPJ is "CVM:<14 digits>"). Global
+ * — a price is not personal — so a portfolio with many assets shares the cache with every account.
  */
 export const priceCache = pgTable('price_cache', {
   ticker: text('ticker').primaryKey(),
   price: numeric('price', { mode: 'number' }).notNull(),
   /** The asset's name as the source gave it. */
   name: text('name'),
-  /** Which free source answered: 'b3' or 'yahoo' (lib/server/quotes.ts). */
+  /** Which free source answered: 'b3', 'yahoo' or 'cvm' (lib/server/quotes.ts). */
   source: text('source'),
+  /** The day the price is of, when the source says (a fund's quota, from the CVM). */
+  quoteDate: date('quote_date', { mode: 'string' }),
   fetchedAt: timestamp('fetched_at', { withTimezone: true }).notNull().defaultNow(),
 });
 
@@ -1004,7 +1086,7 @@ export const bankAccounts = pgTable(
     dueDate: date('due_date', { mode: 'string' }),
     /** The rest Pluggy sends about it (number, overdraft, brand…), for "Ver tudo do banco". */
     details: jsonb('details').$type<BankAccountDetails>().notNull().default({}),
-    /** The person marked it as part of their reserve (the Reserva's "Reserva em conta"). */
+    /** Marked as part of the reserve until 2026-12-07; now `reserve_places.bank_account_id` says it. */
     feedsReserve: boolean('feeds_reserve').notNull().default(false),
     /** A card: the Capital card its purchases go on (null with `card_linked`: "não informado"). */
     capitalCardId: text('capital_card_id'),
@@ -1074,6 +1156,7 @@ export const bankInvestments = pgTable(
     balanceAt: timestamp('balance_at', { withTimezone: true }),
     /** The rest Pluggy sends about it (rate, issuer, dates…), for "Ver tudo do banco". */
     details: jsonb('details').$type<BankInvestmentDetails>().notNull().default({}),
+    /** Marked as part of the reserve until 2026-12-07; now `reserve_places` / `reserve_assets` say it. */
     feedsReserve: boolean('feeds_reserve').notNull().default(false),
     createdAt: createdAt(),
     updatedAt: updatedAt(),

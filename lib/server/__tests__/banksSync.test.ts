@@ -12,6 +12,7 @@ import { PostgresPushRepository, type PushSender } from '../push';
 import { runBanksJob } from '../banks/job';
 import type { FetchLike } from '../banks/pluggy';
 import { PostgresBanksRepository } from '../banks/repository';
+import { PostgresReserveRepository } from '../reserveRepository';
 import { forgetPluggyKey, syncUser } from '../banks/service';
 import * as schema from '../db/schema';
 import type { Database } from '../db/types';
@@ -272,12 +273,14 @@ describe('the sync', () => {
 });
 
 describe('the Reserva fed by the banks', () => {
+  /** What "Onde está a sua reserva" sums, from the places themselves; null without any. */
   async function cashReserve(userId: string) {
-    const [row] = await db.select().from(schema.cashSettings).where(eq(schema.cashSettings.userId, userId));
-    return row?.reserveAccountAmount ?? null;
+    const rows = await db.select().from(schema.reservePlaces).where(eq(schema.reservePlaces.userId, userId));
+    if (rows.length === 0) return null;
+    return Math.round(rows.reduce((total, row) => total + (row.amount ?? 0), 0) * 100) / 100;
   }
 
-  it('nothing comes marked; marking writes the sum, a sync keeps it, unmarking leaves the value', async () => {
+  it('nothing comes marked; a place follows the bank, a sync keeps it, and nothing counts twice', async () => {
     let balance = 1234.56;
     const { id, banks } = await arrivedBank(
       () => [],
@@ -321,11 +324,25 @@ describe('the Reserva fed by the banks', () => {
     await syncUser(banks, id, fetchImpl, new Date('2026-10-21T15:00:00Z'));
     expect(await cashReserve(id)).toBe(2500.5);
 
-    // Back to typing it: the marks go, the last value stays for the person to edit.
+    // The stock is in the Reserva investida: it is no longer offered as a place, and can't be one.
+    const reserve = new PostgresReserveRepository(db, id, new PostgresBudgetRepository(db, id));
+    await reserve.saveAsset({ id: 'acao', name: 'PETR4', bankInvestmentId: 'inv-stock', quotas: null });
+    const after = await banks.reserve();
+    expect(after.banks[0].sources.find((s) => s.id === 'inv-stock')).toMatchObject({ invested: true, marked: false });
+    expect(after.banks[0].sources.find((s) => s.id === 'inv-cdb')).toMatchObject({ invested: false, marked: true });
+    await expect(
+      reserve.savePlace({ id: 'p', name: 'PETR4', amount: null, bankInvestmentId: 'inv-stock' }),
+    ).rejects.toThrow(/não conta duas vezes/);
+    await expect(
+      reserve.saveAsset({ id: 'outro', name: 'CDB', bankInvestmentId: 'inv-cdb', quotas: null }),
+    ).rejects.toThrow(/não conta duas vezes/);
+    expect((await reserve.summary()).investments.totalValue).toBe(80);
+
+    // Unmarking takes the places out of the reserve.
     await banks.setReserveSources([], []);
     expect(await banks.writeReserve()).toBeNull();
     expect((await banks.reserve()).total).toBeNull();
-    expect(await cashReserve(id)).toBe(2500.5);
+    expect(await cashReserve(id)).toBeNull();
   });
 });
 

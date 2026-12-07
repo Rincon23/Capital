@@ -1,4 +1,4 @@
-import { eq, exists, gt, lt, or, sql } from 'drizzle-orm';
+import { eq, lt, sql } from 'drizzle-orm';
 import { firstName, realName } from '../auth/names';
 import { FEATURE_ANNOUNCEMENTS } from '../notifications/announcements';
 import { notificationSlots, planNotifications, weekdayOf, zonedMoment } from '../reminders';
@@ -7,8 +7,6 @@ import { runCardBillsJob } from './cardBills';
 import { runRecurringBillsJob } from './recurringBills';
 import {
   budgetSettings,
-  investmentBuckets,
-  investmentReserves,
   priceCache,
   reminderDeliveries,
   user,
@@ -20,6 +18,7 @@ import { runMotivationJob } from './motivation';
 import { sendUserNotifications, type NotifyInput } from './notify';
 import type { PushSender } from './push';
 import { fetchQuotes } from './quotes';
+import { heldMarketKeys } from './reserveRepository';
 import { signReminderAction } from './reminderActionToken';
 import { PostgresRemindersRepository } from './remindersRepository';
 
@@ -143,8 +142,8 @@ function isMarketOpen(now: Date): boolean {
 const QUOTES_EVERY_MS = 30 * 60 * 1000;
 
 /**
- * Every 30 minutes while the market is open, refreshes the price of every ticker someone holds,
- * so the Carteira opens with a recent price. Asked to the quote service (the Invest +), all at once.
+ * Every 30 minutes while the market is open, refreshes the price of every investment someone's
+ * Reserva holds (B3 codes, and funds by their CNPJ), so the Reserva opens with a recent price. Asked to the quote service (the Invest +), all at once.
  */
 export async function runQuotesJob(db: Database, now: Date = new Date()): Promise<{ updated: number }> {
   if (!isMarketOpen(now)) return { updated: 0 };
@@ -152,26 +151,19 @@ export async function runQuotesJob(db: Database, now: Date = new Date()): Promis
   if (previous && now.getTime() - previous.getTime() < QUOTES_EVERY_MS) return { updated: 0 };
   await markRun(db, QUOTES_JOB, now);
 
-  const held = await db
-    .selectDistinct({ ticker: investmentReserves.ticker })
-    .from(investmentReserves)
-    .where(
-      or(
-        gt(investmentReserves.totalQuotas, 0),
-        exists(
-          db
-            .select({ one: sql`1` })
-            .from(investmentBuckets)
-            .where(eq(investmentBuckets.userId, investmentReserves.userId)),
-        ),
-      ),
-    );
+  const held = await heldMarketKeys(db);
   if (held.length === 0) return { updated: 0 };
 
-  const quotes = await fetchQuotes(held.map((row) => row.ticker));
+  const quotes = await fetchQuotes(held);
   for (const quote of quotes.values()) {
     const fetchedAt = quote.fetchedAt ? new Date(quote.fetchedAt) : now;
-    const values = { price: quote.price, name: quote.name ?? null, source: quote.source, fetchedAt };
+    const values = {
+      price: quote.price,
+      name: quote.name ?? null,
+      source: quote.source,
+      quoteDate: quote.quoteDate ?? null,
+      fetchedAt,
+    };
     await db
       .insert(priceCache)
       .values({ ticker: quote.ticker, ...values })

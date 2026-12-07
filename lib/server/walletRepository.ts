@@ -19,7 +19,7 @@ import {
   type CardBill,
   type CardBillTotal,
 } from '../budget/cards';
-import { computeCashReport, createDefaultCashSettings } from '../budget/cash';
+import { computeCashReport, createDefaultCashSettings, sumPlaces } from '../budget/cash';
 import { currentMonthKey, shiftMonth, todayISO } from '../budget/date';
 import {
   DEFAULT_RECURRING_SETTINGS,
@@ -39,7 +39,6 @@ import {
   upfrontDate,
   upfrontExpense,
 } from '../budget/installments';
-import { isPriceStale, quotasForAmount, summarizeInvestments } from '../budget/investments';
 import {
   RESERVE_CONTRIBUTION_LABEL,
   summarizeReservePlan,
@@ -57,10 +56,10 @@ import type {
   Expense,
   InstallmentPlan,
   InvestmentBucket,
-  InvestmentReserve,
   Month,
-  PriceQuote,
   RecurringExpense,
+  ReserveAsset,
+  ReservePlace,
   RecurringSettings,
 } from '../budget/types';
 import type {
@@ -80,10 +79,7 @@ import {
   cashSettings,
   expenses,
   installments,
-  investmentBuckets,
-  investmentReserves,
   months,
-  priceCache,
   recurringExpenses,
   recurringSettings,
   reserveContributions,
@@ -92,15 +88,10 @@ import {
 import type { Database, Transaction } from './db/types';
 import { HttpError } from './httpError';
 import { checkQuota, QUOTAS } from './quotas';
-import { fetchQuote } from './quotes';
+import { PostgresReserveRepository } from './reserveRepository';
 
-/** The ticker the app starts from; every user can change it in the Reserva screen. */
-export const DEFAULT_TICKER = 'AUPO11';
-
-/** A cached price older than this is refreshed the next time the Carteira is opened. */
-const AUTO_REFRESH_MINUTES = 15;
-/** How long opening the Carteira waits for that refresh before showing the cached price. */
-const AUTO_REFRESH_WAIT_MS = 4_000;
+/** The code a new account's first investment suggests; each investment has its own. */
+export { DEFAULT_TICKER } from './reserveRepository';
 
 /**
  * The Carteira on Postgres, scoped to one user. Anything that also creates an expense (launching
@@ -108,11 +99,16 @@ const AUTO_REFRESH_WAIT_MS = 4_000;
  * so the category and the carryIn cascade stay consistent with the wallet's own tables.
  */
 export class PostgresWalletRepository implements WalletRepository {
+  /** The Reserva's own tables: its places, its investments and their partes. */
+  private readonly reserve: PostgresReserveRepository;
+
   constructor(
     private readonly db: Database,
     private readonly userId: string,
     private readonly budget: PostgresBudgetRepository,
-  ) {}
+  ) {
+    this.reserve = new PostgresReserveRepository(db, userId, budget);
+  }
 
   // -------------------------------------------------------------------------
   // Reads
@@ -125,7 +121,6 @@ export class PostgresWalletRepository implements WalletRepository {
       recurring,
       plans,
       reserve,
-      buckets,
       settings,
       cardList,
       payments,
@@ -136,8 +131,7 @@ export class PostgresWalletRepository implements WalletRepository {
     ] = await Promise.all([
       this.listRecurring(),
       this.listInstallments(),
-      this.readReserve(),
-      this.listBuckets(),
+      this.reserve.summary(),
       this.readCashSettings(),
       this.listCards(),
       this.listBillPayments(),
@@ -148,8 +142,7 @@ export class PostgresWalletRepository implements WalletRepository {
     ]);
     const plan = await this.readReservePlan(month);
 
-    const quote = await this.currentQuote(reserve, buckets);
-    const investments = summarizeInvestments(reserve, buckets, quote);
+    const { investments, places } = reserve;
     const bills = cardBills(cardList, await this.billTotals(plans, cardList), payments, today);
     // A purchase in 1× on a bill after the open one (moved there by hand, or dated ahead) is a debt
     // too; the instalments on those bills are counted apart, as `installmentDebt`.
@@ -170,6 +163,7 @@ export class PostgresWalletRepository implements WalletRepository {
         settings,
         report: computeCashReport({
           settings,
+          reserveAccount: sumPlaces(places),
           investedReserve: investments.freeValue,
           // A bill only leaves the debt when it is marked as paid — the "Não informado" one
           // included. Of the bills after each card's open one, only the purchases in 1× are here:
@@ -180,6 +174,7 @@ export class PostgresWalletRepository implements WalletRepository {
           cardMonth: month,
         }),
         plan,
+        places,
       },
       today,
     };
@@ -373,73 +368,10 @@ export class PostgresWalletRepository implements WalletRepository {
     return { notifyTime: row.notifyTime, repeatUntilPaid: row.repeatUntilPaid };
   }
 
-  private async readReserve(): Promise<InvestmentReserve> {
-    const [row] = await this.db
-      .select()
-      .from(investmentReserves)
-      .where(eq(investmentReserves.userId, this.userId));
-    return row
-      ? { ticker: row.ticker, totalQuotas: row.totalQuotas }
-      : { ticker: DEFAULT_TICKER, totalQuotas: 0 };
-  }
-
-  private async listBuckets(): Promise<InvestmentBucket[]> {
-    const rows = await this.db
-      .select()
-      .from(investmentBuckets)
-      .where(eq(investmentBuckets.userId, this.userId))
-      .orderBy(asc(investmentBuckets.position));
-    return rows.map((row) => ({
-      id: row.id,
-      name: row.name,
-      ...(row.topicId ? { topicId: row.topicId } : {}),
-      quotas: row.quotas,
-    }));
-  }
-
-  private async readQuote(ticker: string): Promise<PriceQuote | null> {
-    const [row] = await this.db.select().from(priceCache).where(eq(priceCache.ticker, ticker));
-    if (!row) return null;
-    return {
-      ticker: row.ticker,
-      price: row.price,
-      fetchedAt: row.fetchedAt.toISOString(),
-      ...(row.name ? { name: row.name } : {}),
-      ...(row.source === 'b3' || row.source === 'yahoo' ? { source: row.source } : {}),
-    };
-  }
-
-  /**
-   * The cached price, refreshed first when it is older than AUTO_REFRESH_MINUTES and this user
-   * actually holds something (quotas or buckets) — the sources are free, so there is no reason
-   * to make anyone press "Atualizar". A slow or failed refresh never blocks the screen: after
-   * AUTO_REFRESH_WAIT_MS the cached price is shown, and the refresh still lands in the cache.
-   */
-  private async currentQuote(
-    reserve: InvestmentReserve,
-    buckets: InvestmentBucket[],
-  ): Promise<PriceQuote | null> {
-    const cached = await this.readQuote(reserve.ticker);
-    const holdsSomething = reserve.totalQuotas > 0 || buckets.length > 0;
-    if (!holdsSomething || !isPriceStale(cached?.fetchedAt, new Date(), AUTO_REFRESH_MINUTES)) {
-      return cached;
-    }
-
-    const refreshed = this.storeQuote(reserve.ticker).catch(() => null);
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const gaveUp = new Promise<null>((resolve) => {
-      timer = setTimeout(() => resolve(null), AUTO_REFRESH_WAIT_MS);
-    });
-    const fresh = await Promise.race([refreshed, gaveUp]);
-    clearTimeout(timer);
-    return fresh ?? cached;
-  }
-
   private async readCashSettings(): Promise<CashSettings> {
     const [row] = await this.db.select().from(cashSettings).where(eq(cashSettings.userId, this.userId));
     if (!row) return createDefaultCashSettings();
     return {
-      reserveAccountAmount: row.reserveAccountAmount,
       emergencyCosts: row.emergencyCosts,
       reserveMultiplier: row.reserveMultiplier,
     };
@@ -915,139 +847,53 @@ export class PostgresWalletRepository implements WalletRepository {
   // Invested reserve
   // -------------------------------------------------------------------------
 
-  async setTicker(ticker: string): Promise<void> {
-    const normalized = ticker.trim().toUpperCase();
-    if (!normalized) throw new HttpError(400, 'INVALID_INPUT', 'Informe o código do ativo.');
-    await this.upsertReserve({ ticker: normalized });
+  // The Reserva's places and investments live in PostgresReserveRepository.
+
+  savePlace(place: ReservePlace): Promise<void> {
+    return this.reserve.savePlace(place);
   }
 
-  async tradeQuotas(delta: number): Promise<void> {
-    const reserve = await this.readReserve();
-    const total = reserve.totalQuotas + delta;
-    if (total < 0) {
-      throw new HttpError(
-        400,
-        'NOT_ENOUGH_QUOTAS',
-        `Você tem ${reserve.totalQuotas} cotas; não dá para vender ${Math.abs(delta)}.`,
-      );
-    }
-    await this.upsertReserve({ totalQuotas: total });
+  deletePlace(id: string): Promise<void> {
+    return this.reserve.deletePlace(id);
   }
 
-  async saveBucket(bucket: InvestmentBucket): Promise<void> {
-    const values = {
-      name: bucket.name,
-      topicId: bucket.topicId ?? null,
-      quotas: bucket.quotas,
-    };
-    const [last] = await this.db
-      .select({
-        position: sql<number | null>`max(${investmentBuckets.position})`,
-        others: sql<number>`count(*) filter (where ${investmentBuckets.id} <> ${bucket.id})`.mapWith(Number),
-      })
-      .from(investmentBuckets)
-      .where(eq(investmentBuckets.userId, this.userId));
-    checkQuota(last?.others ?? 0, QUOTAS.buckets, `Dá para ter até ${QUOTAS.buckets} categorias na reserva.`);
-    await this.db
-      .insert(investmentBuckets)
-      .values({ userId: this.userId, id: bucket.id, position: (last?.position ?? -1) + 1, ...values })
-      .onConflictDoUpdate({ target: [investmentBuckets.userId, investmentBuckets.id], set: values });
+  saveAsset(asset: ReserveAsset): Promise<void> {
+    return this.reserve.saveAsset(asset);
   }
 
-  async deleteBucket(id: string): Promise<void> {
-    await this.db
-      .delete(investmentBuckets)
-      .where(and(eq(investmentBuckets.userId, this.userId), eq(investmentBuckets.id, id)));
+  deleteAsset(id: string): Promise<void> {
+    return this.reserve.deleteAsset(id);
   }
 
-  /**
-   * Moves `amount` between the free reserve and a bucket. Putting money in buys quotas for the
-   * bucket and charges its category, exactly as the bot did; taking money out is the same
-   * operation backwards — the quotas go back to the free reserve and the category is credited,
-   * as a negative expense, so the month stops showing money the person did not spend after all.
-   * Both halves happen in one transaction.
-   */
-  async allocate(input: AllocateInput): Promise<void> {
-    const reserve = await this.readReserve();
-    const quote = await this.readQuote(reserve.ticker);
-    if (!quote) {
-      throw new HttpError(
-        409,
-        'NO_QUOTE',
-        `Sem cotação de ${reserve.ticker}. Atualize a cotação antes de guardar ou retirar.`,
-      );
-    }
-
-    const [bucket] = await this.db
-      .select()
-      .from(investmentBuckets)
-      .where(and(eq(investmentBuckets.userId, this.userId), eq(investmentBuckets.id, input.bucketId)));
-    if (!bucket) throw new HttpError(404, 'NOT_FOUND', 'Essa parte da reserva não existe mais.');
-    if (!bucket.topicId) {
-      throw new HttpError(
-        400,
-        'BUCKET_WITHOUT_TOPIC',
-        `A parte "${bucket.name}" da reserva não está ligada a nenhuma categoria. Edite-a antes de guardar ou retirar.`,
-      );
-    }
-
-    const out = input.direction === 'out';
-    const quotas = quotasForAmount(input.amount, quote.price);
-    if (out && quotas > bucket.quotas) {
-      throw new HttpError(
-        400,
-        'NOT_ENOUGH_QUOTAS',
-        `A categoria "${bucket.name}" tem ${round2(bucket.quotas * quote.price)} em ${reserve.ticker}; não dá para retirar ${round2(input.amount)}.`,
-      );
-    }
-
-    const expense: Expense = {
-      id: createId(),
-      categoryKind: 'topic',
-      topicId: bucket.topicId,
-      description: out ? `${reserve.ticker} (retirada)` : reserve.ticker,
-      amount: out ? -round2(input.amount) : round2(input.amount),
-      date: input.date,
-      singleInstallmentCard: false,
-      source: 'investment',
-    };
-
-    await this.budget.writeWith(async ({ tx, addExpense }) => {
-      await tx
-        .update(investmentBuckets)
-        .set({ quotas: out ? bucket.quotas - quotas : bucket.quotas + quotas })
-        .where(and(eq(investmentBuckets.userId, this.userId), eq(investmentBuckets.id, bucket.id)));
-      await addExpense(input.month, expense);
-    });
+  tradeAssetQuotas(id: string, delta: number): Promise<void> {
+    return this.reserve.tradeAssetQuotas(id, delta);
   }
 
-  /** Asks the price to the quote service (the Invest +) and caches it for every account. */
-  async refreshPrice(): Promise<void> {
-    const { ticker } = await this.readReserve();
-    await this.storeQuote(ticker);
+  /** From before several investments (an app still in cache): the first investment's code. */
+  setTicker(ticker: string): Promise<void> {
+    return this.reserve.setTicker(ticker);
   }
 
-  private async storeQuote(ticker: string): Promise<PriceQuote> {
-    const quote = await fetchQuote(ticker);
-    // The service may answer from its own cache: the price keeps the time it was really fetched.
-    const fetchedAt = quote.fetchedAt ? new Date(quote.fetchedAt) : new Date();
-    const values = {
-      price: quote.price,
-      name: quote.name ?? null,
-      source: quote.source,
-      fetchedAt,
-    };
-    await this.db
-      .insert(priceCache)
-      .values({ ticker, ...values })
-      .onConflictDoUpdate({ target: priceCache.ticker, set: values });
-    return {
-      ticker,
-      price: quote.price,
-      fetchedAt: fetchedAt.toISOString(),
-      ...(quote.name ? { name: quote.name } : {}),
-      source: quote.source,
-    };
+  /** From before several investments: quotas of the first investment. */
+  tradeQuotas(delta: number): Promise<void> {
+    return this.reserve.tradeQuotas(delta);
+  }
+
+  saveBucket(bucket: InvestmentBucket): Promise<void> {
+    return this.reserve.saveBucket(bucket);
+  }
+
+  deleteBucket(id: string): Promise<void> {
+    return this.reserve.deleteBucket(id);
+  }
+
+  allocate(input: AllocateInput): Promise<void> {
+    return this.reserve.allocate(input);
+  }
+
+  /** Asks every investment's price to the quote service (the Invest +) and caches it for every account. */
+  refreshPrice(): Promise<void> {
+    return this.reserve.refreshPrices();
   }
 
   // -------------------------------------------------------------------------
@@ -1056,7 +902,6 @@ export class PostgresWalletRepository implements WalletRepository {
 
   async saveCashSettings(settings: CashSettings): Promise<void> {
     const values = {
-      reserveAccountAmount: settings.reserveAccountAmount,
       emergencyCosts: settings.emergencyCosts,
       reserveMultiplier: settings.reserveMultiplier,
     };
@@ -1161,21 +1006,5 @@ export class PostgresWalletRepository implements WalletRepository {
         expenseId: expense.id,
       });
     });
-  }
-
-  // -------------------------------------------------------------------------
-  // Internals
-  // -------------------------------------------------------------------------
-
-  private async upsertReserve(patch: Partial<InvestmentReserve>): Promise<void> {
-    const current = await this.readReserve();
-    const values = {
-      ticker: patch.ticker ?? current.ticker,
-      totalQuotas: patch.totalQuotas ?? current.totalQuotas,
-    };
-    await this.db
-      .insert(investmentReserves)
-      .values({ userId: this.userId, ...values })
-      .onConflictDoUpdate({ target: investmentReserves.userId, set: values });
   }
 }

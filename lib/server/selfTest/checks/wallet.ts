@@ -138,8 +138,10 @@ export const cashChecks: SelfCheck[] = [
     name: 'Reserva: quanto tem e quanto falta',
     run: ({ scratch }) =>
       scratch(async ({ wallet }) => {
+        await wallet.savePlace({ id: 'autoteste-conta', name: 'Conta', amount: 3000 });
+        await wallet.savePlace({ id: 'autoteste-casa', name: 'Em casa', amount: null });
+        await wallet.saveAsset({ id: 'autoteste-saldo', name: 'Previdência', quotas: null, manualValue: 2000 });
         await wallet.saveCashSettings({
-          reserveAccountAmount: 5000,
           emergencyCosts: [
             { label: 'Aluguel', amount: 1500 },
             { label: 'Mercado', amount: 500 },
@@ -151,6 +153,22 @@ export const cashChecks: SelfCheck[] = [
         expectEqual(report.expectedReserve, 12000, 'Reserva ideal (6 meses)');
         expectEqual(report.totalReserve, 5000, 'Reserva que já tem');
         expectEqual(report.gap, -7000, 'Quanto falta');
+      }),
+  },
+  {
+    id: 'cash.investments',
+    name: 'Reserva investida: vários investimentos e as partes da reserva',
+    run: ({ scratch }) =>
+      scratch(async ({ budget, wallet }) => {
+        const topicId = (await budget.getSettings()).topics[0]?.id;
+        await wallet.saveAsset({ id: 'autoteste-cotas', name: 'Fundo', quotas: 100, manualPrice: 10 });
+        await wallet.saveAsset({ id: 'autoteste-saldo', name: 'Previdência', quotas: null, manualValue: 500 });
+        await wallet.saveBucket({ id: 'autoteste-parte', name: 'Viagem', topicId, assetId: 'autoteste-cotas', quotas: 20 });
+        const { investments, cash } = await wallet.getSnapshot();
+        expectEqual(investments.totalValue, 1500, 'Valor dos dois investimentos');
+        expectEqual(investments.freeValue, 1300, 'Fora das partes');
+        expectEqual(investments.buckets[0]?.value, 200, 'Valor da parte');
+        expectEqual(cash.report.investedReserve, 1300, 'Investida que conta na emergência');
       }),
   },
   {

@@ -407,33 +407,75 @@ export interface RecurringSettings {
   repeatUntilLaunched: boolean;
 }
 
-/** The invested reserve: an ETF position (quotas of `ticker`) used as an emergency fund. */
-export interface InvestmentReserve {
-  ticker: string;
-  totalQuotas: number;
+/**
+ * One investment of the Reserva investida (AUPO11, a fund…). The value of one quota comes, in this
+ * order, from the market (B3 by `ticker`, the CVM by `cnpj`), from the bank it is tied to, or as
+ * typed (`manualPrice`). Without quotas (`quotas` null: "não sei") it is only a balance — the
+ * bank's or `manualValue` — and takes no partes da reserva.
+ */
+export interface ReserveAsset {
+  id: string;
+  /** What the screens call it: "AUPO11", "Fundo XP Reserva"… */
+  name: string;
+  /** B3 code, upper case. */
+  ticker?: string;
+  /** The fund's CNPJ, 14 digits. */
+  cnpj?: string;
+  /** The investment a bank sent (Open Finance) that this one follows: its quotas and quota value. */
+  bankInvestmentId?: string;
+  /** Quotas held, as typed; null when not known (then it is only a balance). */
+  quotas: number | null;
+  /** The value of one quota, as typed: used while no source has one. */
+  manualPrice?: number;
+  /** The balance, as typed, when the quotas are not known. */
+  manualValue?: number;
+  /** When the typed price or balance was last changed (ISO). */
+  manualAt?: string;
 }
 
-/** A slice of the invested reserve earmarked for a topic. Shown as "categoria" in the app, never "balde". */
+/** A slice of one investment of the reserve earmarked for a topic: a "parte da reserva", never "balde". */
 export interface InvestmentBucket {
   id: string;
   name: string;
   /** The category this bucket saves for; the allocation expense lands there. */
   topicId?: string;
+  /** The investment (`ReserveAsset.id`) whose quotas these are. */
+  assetId?: string;
   quotas: number;
 }
 
-/** Where a price came from: B3's own quotation service or, when it fails, Yahoo Finance. */
-export type PriceSource = 'b3' | 'yahoo';
+/**
+ * Where a quote came from: B3's own quotation service, Yahoo Finance when B3 fails, or the CVM's
+ * daily report of the funds (Informe Diário), by the fund's CNPJ.
+ */
+export type PriceSource = 'b3' | 'yahoo' | 'cvm';
 
-/** Last known price of a ticker, shared by every account. */
+/** Last known price of a ticker (or of a fund, "CVM:<cnpj>"), shared by every account. */
 export interface PriceQuote {
   ticker: string;
   price: number;
   /** ISO timestamp of when the price was fetched. */
   fetchedAt: string;
+  /** The day the price is of, when the source says (a fund's quota): YYYY-MM-DD. */
+  quoteDate?: string;
   /** The asset's name as the source gave it. */
   name?: string;
   source?: PriceSource;
+}
+
+/**
+ * One place the emergency reserve is kept ("Onde está a sua reserva"): typed, or tied to an
+ * account or an investment a bank sent, whose balance it then follows.
+ */
+export interface ReservePlace {
+  id: string;
+  name: string;
+  /** As typed, or the last balance the bank sent; null: "não informado". */
+  amount: number | null;
+  /** When `amount` was typed or last came from the bank (ISO). */
+  amountAt?: string;
+  bankAccountId?: string;
+  bankInvestmentId?: string;
 }
 
 /** One line of the "if I lost my income" monthly cost. */
@@ -442,10 +484,11 @@ export interface EmergencyCost {
   amount: number;
 }
 
-/** What the cash report needs from the user, per account. */
+/**
+ * The target of the emergency reserve, per account. Where the money is kept is no longer here
+ * (it was one typed "Reserva em conta" number until 2026-12-07): see `ReservePlace`.
+ */
 export interface CashSettings {
-  /** Money sitting in the bank account, outside investments. */
-  reserveAccountAmount: number;
   emergencyCosts: EmergencyCost[];
   /** How many months of emergency costs the reserve should cover (6 by default). */
   reserveMultiplier: number;

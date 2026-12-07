@@ -281,6 +281,13 @@
       "when": 1796614626144,
       "tag": "0039_cartao_fechamento",
       "breakpoints": true
+    },
+    {
+      "idx": 40,
+      "version": "7",
+      "when": 1796616737379,
+      "tag": "0040_reserva_varios_investimentos",
+      "breakpoints": true
     }
   ]
 }

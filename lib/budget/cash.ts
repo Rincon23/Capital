@@ -1,12 +1,12 @@
 import { round2, sum } from './money';
-import type { CashSettings, Month } from './types';
+import type { CashSettings, Month, ReservePlace } from './types';
 
 /**
  * The cash report (bot spec §4.10): how much reserve there is, how much the card and the
  * instalment plans owe, and how far that is from the reserve I want to have.
  *
  * ```
- * valorTotalReserva = reservaConta + reserva investida livre
+ * valorTotalReserva = lugares da reserva + reserva investida fora das partes
  * dividaTotal       = dividaCartao + dividaParcelado           (ambas negativas)
  * reservaPrevista   = custoMensalDesempregado × multiplicador
  * gapReserva        = valorTotalReserva + dividaTotal − reservaPrevista
@@ -15,7 +15,9 @@ import type { CashSettings, Month } from './types';
 
 export interface CashReportInput {
   settings: CashSettings;
-  /** Value of the free (not earmarked) part of the invested reserve. */
+  /** The places of the reserve ("Onde está a sua reserva"), summed. */
+  reserveAccount: number;
+  /** Value of the investments in no parte (fora das partes). */
   investedReserve: number;
   /** Card bill of the open month, as a negative number. */
   cardDebt: number;
@@ -26,6 +28,7 @@ export interface CashReportInput {
 }
 
 export interface CashReport {
+  /** The places of the reserve, summed ("Onde está a sua reserva"). */
   reserveAccount: number;
   investedReserve: number;
   totalReserve: number;
@@ -45,7 +48,6 @@ export const DEFAULT_RESERVE_MULTIPLIER = 6;
 
 export function createDefaultCashSettings(): CashSettings {
   return {
-    reserveAccountAmount: 0,
     emergencyCosts: [],
     reserveMultiplier: DEFAULT_RESERVE_MULTIPLIER,
   };
@@ -57,7 +59,7 @@ export function monthlyEmergencyCost(settings: Pick<CashSettings, 'emergencyCost
 
 export function computeCashReport(input: CashReportInput): CashReport {
   const { settings } = input;
-  const reserveAccount = round2(settings.reserveAccountAmount);
+  const reserveAccount = round2(input.reserveAccount);
   const investedReserve = round2(input.investedReserve);
   const totalReserve = round2(reserveAccount + investedReserve);
   const cardDebt = round2(input.cardDebt);
@@ -80,4 +82,59 @@ export function computeCashReport(input: CashReportInput): CashReport {
     expectedReserve,
     gap: round2(totalReserve + totalDebt - expectedReserve),
   };
+}
+
+// ---------------------------------------------------------------------------
+// "Onde está a sua reserva"
+// ---------------------------------------------------------------------------
+
+/** What a bank sent about the account or investment a place follows. */
+export interface BankBalance {
+  /** The bank's name in the Capital. */
+  bankName: string;
+  /** The bank's own name for the account or investment. */
+  name: string;
+  balance: number | null;
+  /** When the Capital last read the bank (ISO). */
+  readAt: string | null;
+}
+
+export interface ReservePlaceSummary extends ReservePlace {
+  /** What counts: the bank's balance when the place follows one, else as typed; null: não informado. */
+  value: number | null;
+  /** Where the value came from. */
+  source: 'typed' | 'bank';
+  /** The bank's name, when the place follows one. */
+  bankName: string | null;
+  /** Tied to a bank that is no longer connected: `value` is the last one that came. */
+  bankGone: boolean;
+  /** When the value is of (ISO), when known. */
+  valueAt: string | null;
+}
+
+export function summarizePlace(place: ReservePlace, bank: BankBalance | null): ReservePlaceSummary {
+  const tied = !!(place.bankAccountId || place.bankInvestmentId);
+  if (tied && bank) {
+    return {
+      ...place,
+      value: bank.balance ?? place.amount,
+      source: 'bank',
+      bankName: bank.bankName,
+      bankGone: false,
+      valueAt: bank.readAt ?? place.amountAt ?? null,
+    };
+  }
+  return {
+    ...place,
+    value: place.amount,
+    source: tied ? 'bank' : 'typed',
+    bankName: null,
+    bankGone: tied,
+    valueAt: place.amountAt ?? null,
+  };
+}
+
+/** The places summed; "não informado" counts as nothing. */
+export function sumPlaces(places: Pick<ReservePlaceSummary, 'value'>[]): number {
+  return round2(sum(places.map((place) => place.value ?? 0)));
 }

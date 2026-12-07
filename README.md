@@ -20,7 +20,9 @@ Invest + (`INVEST_URL`), e um aviso único para quem usava o Diagrama (`lib/serv
 As tabelas do Diagrama continuam no banco, sem uso, até a fase F7 de `docs/plano-invest-plus.md`. O
 preço da Reserva investida vem do **serviço de cotações do Invest +** (`lib/server/quotes.ts`):
 `QUOTES_SERVICE_URL` (padrão `http://invest:3000`, pela rede Docker) e o segredo
-`QUOTES_SERVICE_TOKEN`, o mesmo nos dois `.env.local`. Sem resposta, a Reserva mostra o último preço.
+`QUOTES_SERVICE_TOKEN`, o mesmo nos dois `.env.local`. Ele dá a cota de um código da B3 e, pela
+chave `CVM:<cnpj>`, a de um fundo pelo Informe Diário da CVM. Sem resposta, a Reserva mostra o
+último preço, ou a cota que o banco mandou, ou a digitada.
 
 ### Palavras da interface
 
@@ -30,8 +32,9 @@ gastar" ou num total "Para as categorias" — um total parecia dinheiro livre pa
 o topo das Categorias mostra só **Renda** e **Total gasto**, e cada categoria tem o seu **Limite**
 e a **Sobra**.
 Também: "na fatura de"/"no mês de" (nunca "competência"), **Falta para a reserva** (ou "Reserva
-completa ✓"), **Meta da reserva**, **Dentro do planejado**, **Guardar / Retirar** (reserva
-investida), **devolução**, **partes da reserva** (as divisões da reserva investida; nunca
+completa ✓"), **Meta da reserva**, **Dentro do planejado**, **Separar / Retirar** (reserva
+investida; foi "Guardar / Retirar" até 2026-12-06), **Onde está a sua reserva** (a lista dos lugares
+da reserva), **devolução**, **partes da reserva** (as divisões da reserva investida; nunca
 "categorias", para não confundir com as quatro) e **fora das partes** (o que não está em nenhuma), **dividido entre as categorias** e **telas** (as áreas de trabalho da Início).
 
 **Pouco texto.** Por tela, no máximo uma linha curta de ajuda visível; o resto vai para um ⓘ ou
@@ -236,30 +239,53 @@ botão fecha); renda e gasto abrem o formulário ali mesmo na Início. Nada diss
   - **Reserva** (`/carteira/caixa`) — um módulo só para o que eram dois, "Reserva de emergência" e
     "Reserva investida": para a pessoa é uma coisa só, a reserva dela. A tela tem duas abas,
     **Emergência** e **Investida** (`?aba=investida`; o antigo `/carteira/reserva` leva para lá), e
-    a engrenagem junta o que era das duas (reserva em conta, custos, meses da meta e o ativo). Quem
+    a engrenagem só guarda a meta (os custos de um mês sem renda e quantos meses). Quem
     tinha a investida ligada passou a ter a Reserva ligada, com o widget no mesmo lugar da Início
     (`migrateReserveModule` em `lib/modules/migration.ts`, uma vez na subida; o servidor também
     aceita a chave antiga de um backup ou de um app em cache).
     Sem custo mensal informado não há meta: em vez de "Reserva completa ✓" sobre R$ 0,00, a tela
-    pede "Diga quanto custa o seu mês e quanto já tem guardado", com "Preencher agora" (abre a
-    engrenagem), e o plano fica escondido. Com meta e nada na reserva em conta (e nenhum banco
-    dizendo), aparece "Informar quanto tenho guardado".
-    - **Investida** — no topo, o valor das cotas, com **Guardar / Retirar** em destaque; a cotação e
-    o "Atualizar" ficam embaixo. São cotas de um ativo (AUPO11 por padrão) divididas em **partes da
-    reserva** (chamavam-se "categorias da reserva"), cada uma ligada a uma categoria do orçamento — guardar lança gasto, então essa parte
-    precisa de Lançamentos; sem ele, a aba mostra as cotas e deixa comprar ou vender. **Remanejar vai nos dois sentidos**:
-    *Guardar* compra cotas para a parte da reserva e lança o gasto na categoria do orçamento;
-    *Retirar* faz o caminho de volta — as cotas voltam para fora das partes e a categoria do
-    orçamento recebe um **estorno** (um lançamento negativo, "AUPO11 (retirada)"), para o mês não
-    continuar mostrando um gasto que a pessoa desfez. Nenhuma parte entrega mais cotas do que
-    tem. Tudo na mesma transação. A cotação é grátis e sem token (`lib/server/quotes.ts`): vem da própria B3
-    (`cotacao.b3.com.br`, com uns 15 min de atraso) e, se ela falhar, do Yahoo Finance; fica em
-    cache e se atualiza sozinha ao abrir a Carteira quando tem mais de 15 min. Nenhuma das duas é
-    uma API documentada com garantia, por isso há duas e o app nunca depende de uma resposta ao
-    vivo para abrir a tela.
+    pede "Diga quanto custa o seu mês sem renda", com "Preencher agora" (abre a engrenagem), e o
+    plano fica escondido.
+    - **Onde está a sua reserva** (desde 2026-12-07; antes era um campo "Reserva em conta" na
+    engrenagem) — a lista, na aba Emergência, de onde fica o dinheiro da reserva
+    (`reserve_places`): "+ Adicionar" oferece **Conta ou dinheiro guardado** (nome e valor, ou
+    "Não informar"), **Do banco** (com Bancos ligado: uma conta ou um investimento que o banco
+    mandou, cujo valor se atualiza sozinho, com "Nubank · atualizado há 5 h"; se o banco sai, fica o
+    último valor com aviso) e **Investimento em cotas** (abre a aba Investida). A última linha é a
+    Reserva investida fora das partes, e embaixo o **Total guardado**. Nada vem marcado, e **nada
+    conta duas vezes**: um investimento do banco é um lugar ou um investimento da Investida, nunca
+    os dois (o servidor recusa com `ALREADY_IN_RESERVE`, e índices únicos parciais garantem).
+    - **Investida** — no topo, o valor de todos os investimentos, quanto está fora das partes, e
+    **Separar / Retirar** em destaque, com "+ Investimento" ao lado. Depois, um cartão por
+    investimento (`reserve_assets`, até 20), cada um igual ao AUPO11: cotas × valor de uma cota,
+    "R$ 112,00 por cota · 07/12 14:50 · B3", "Comprar ou vender" e "Atualizar". Um investimento é
+    **Na bolsa** (código da B3), **Fundo (CNPJ)** (a cota vem da CVM, do dia útil anterior),
+    **Do banco** (as cotas e a cota vêm do banco; com um código ou CNPJ, a cota do mercado vence) ou
+    **Digitar** (cotas e valor de uma cota). A cota vem, nesta ordem, do mercado, do banco e da
+    digitada, e a tela diz qual (com "A cota da CVM ainda não chegou: o valor usa a cota que o
+    banco mandou"). Sem saber as cotas ("Não sei quantas cotas") é **só o saldo**: conta inteiro e
+    não recebe partes. As cotas são divididas em **partes da reserva** (chamavam-se "categorias da
+    reserva"), **cada parte em um investimento só**, ligada a uma categoria do orçamento —
+    separar lança gasto, então isso precisa de Lançamentos; sem ele, a aba mostra os investimentos e
+    deixa comprar ou vender. **Separar / Retirar vai nos dois sentidos**: *Separar* põe cotas do
+    investimento da parte nela e lança o gasto na categoria do orçamento, com o nome do
+    investimento; *Retirar* faz o caminho de volta — as cotas voltam para fora das partes e a
+    categoria do orçamento recebe um **estorno** (um lançamento negativo, "AUPO11 (retirada)"),
+    para o mês não continuar mostrando um gasto que a pessoa desfez. Nenhuma parte entrega mais
+    cotas do que tem. Tudo na mesma transação. As cotas do mercado vêm do serviço de cotações do
+    Invest + (grátis e sem token para a B3 e a CVM), ficam em cache (`price_cache`, com a data da
+    cota em `quote_date`) e se atualizam sozinhas ao abrir a tela: a da B3 com mais de 15 min, a
+    da CVM com mais de 3 h. Velha é a da B3 com mais de 1 h, a da CVM com mais de 7 dias e a do
+    banco sem leitura há 48 h. O app nunca depende de uma resposta ao vivo para abrir a tela.
+    - **A mudança de 2026-12-07** (`lib/server/reserveAssetsMigration.ts`, uma vez na subida,
+    marcada em `job_runs`): o ativo de cada conta (`investment_reserves`) virou o primeiro
+    investimento (id `principal`), com todas as partes nele; quem tinha partes sem ativo ganhou
+    AUPO11 sem cotas. As contas e os investimentos marcados nos bancos (`feeds_reserve`) viraram
+    lugares que seguem o banco; sem eles, a "Reserva em conta" digitada acima de zero virou um lugar
+    com esse nome. As colunas antigas ficam no banco, sem uso.
     - **Emergência** — no topo, o número da tela: "R$ 8.000 de R$ 12.000" (a reserva já
-    sem as dívidas, contra a meta), com barra e "Faltam R$ 4.000" ou "Reserva completa ✓"; reserva
-    em conta, investida fora das partes, dívidas e meta ficam em "Ver detalhes", e o texto do plano
+    sem as dívidas, contra a meta), com barra e "Faltam R$ 4.000" ou "Reserva completa ✓"; o total
+    guardado, as dívidas e a meta ficam em "Ver detalhes", e o texto do plano
     vira uma linha com ⓘ. A dívida do cartão é a soma das faturas **em aberto** (de
     todos os cartões e competências, inclusive a "Não informado"); a dos parcelados é só o que cai
     **depois** da competência corrente, então cada real é contado uma vez.
@@ -272,7 +298,7 @@ botão fecha); renda e gasto abrem o formulário ali mesmo na Início. Nada diss
     competência, como **imprevisto** (é o que ele é — recompor não é investir, que é dinheiro com
     objetivo de longo prazo; a categoria vem marcada como **Recomendado** e pode ser trocada). O
     plano **não mexe no saldo da reserva**: onde o dinheiro recomposto fica — na conta ou em cotas
-    — não muda nada do que ele acompanha, e continua sendo a pessoa quem diz, na reserva em conta e
+    — não muda nada do que ele acompanha, e continua sendo a pessoa quem diz, em "Onde está a sua reserva" e
     nas cotas. O plano guarda só o que ela decidiu: quanto já voltou, quanto falta e
     quantos meses restam vêm sempre da soma das parcelas lançadas, então pular um mês adia o plano
     em vez de quebrá-lo, e duas parcelas no mesmo mês somam. Desistir do plano não apaga os gastos
@@ -724,15 +750,14 @@ que funciona sem abrir o app (token assinado, igual ao "Realizado" dos lembretes
       - "É outro Reembolso" mostra os outros em aberto perto do valor, cada um com "É este";
       - "Marcar como recebido" usa o mesmo "Já me pagou" da tela do Reembolso; "É outra coisa"
         volta a oferecer a renda. Nunca automático.
-  - **Reserva pelos bancos** (na engrenagem da Reserva, com Open Finance ligado):
-    - "Atualizar pelos bancos conectados" lista as contas e os investimentos de cada banco. Nada
-      vem marcado: o app não supõe qual banco é a reserva de cada um;
-    - investimentos de renda fixa aparecem de cara; ações e fundos ficam atrás de "Mostrar ações
-      e fundos", e o que tem saldo zero não aparece;
-    - a "Reserva em conta" passa a ser a soma do que foi marcado, reescrita a cada leitura, e o
-      campo fica só leitura com "BTG Pactual · atualizado há 5 h". Se um banco parou, avisa que o
-      valor é o último que chegou;
-    - "Mudar as contas da reserva" e "Voltar a digitar à mão" (o último valor fica para editar).
+  - **Reserva pelos bancos** (com Open Finance ligado, em "Onde está a sua reserva" › "Do banco" e
+    na Investida › "+ Investimento" › "Do banco"; até 2026-12-06 ficava na engrenagem):
+    - lista as contas e os investimentos de cada banco que ainda não estão na reserva. Nada vem
+      marcado: o app não supõe qual banco é a reserva de cada um, e o que tem saldo zero não
+      aparece;
+    - um lugar ligado a um banco segue o saldo dele, reescrito a cada leitura (`writeReserve`), e um
+      investimento ligado segue as cotas e a cota que o banco manda. Se um banco parou, avisa que o
+      valor é o último que chegou.
   - **Conferir investimentos** saiu daqui em 2026-11-09: a conferência das quantidades com a
     corretora é do Invest +, com o Diagrama. A leitura dos investimentos continua, só para a
     Reserva pelo saldo dos investimentos marcados.
@@ -804,8 +829,8 @@ Não há rodapé: a **Início** (`/mes/[mês]`) faz o papel da tela inicial de u
   Lançamentos: nome, descrição e cor das categorias, sem metas. Lembretes: notificações deste
   aparelho e horários para lembrar de novo. Cartões: horário do aviso, insistir
   até a fatura ser paga e notificações deste aparelho. Contas do mês: aviso no dia do vencimento,
-  horário, lembrar de novo até lançar e notificações deste aparelho. Reserva: reserva em conta,
-  custos de emergência e o ativo das cotas. **Configurações** fica só com o que é
+  horário, lembrar de novo até lançar e notificações deste aparelho. Reserva: os custos de um mês
+  sem renda e os meses da meta (onde a reserva está fica na lista da tela). **Configurações** fica só com o que é
   geral: conta, tema, backup, dados locais e apagar tudo (Privacidade fica no menu ☰).
 - **Primeira visita** (`useModuleIntro`): o tour nunca começa sozinho, só pelo "?". O único módulo
   que pergunta algo sozinho na primeira visita é Categorias, com a configuração das categorias
@@ -1100,9 +1125,11 @@ dela); o servidor não tem chave da Pluggy. Como o módulo nasceu (F0–F6) est�
     (`reserve()`), e o limite e o vencimento só aparecem em "Ver tudo do banco" (`bankData`);
   - os investimentos (`bank_investments`), lidos junto, sem impedir a leitura do resto se
     falharem, com o código (ticker), o ISIN e a quantidade que a corretora manda;
-  - a marca `feeds_reserve` de contas e investimentos. `writeReserve` grava a soma do que está
-    marcado em `cash_settings.reserve_account_amount` depois de cada leitura com novidade, ao
-    marcar e ao salvar a configuração da Reserva (o valor digitado não vence o dos bancos);
+  - o que a Reserva segue: desde 2026-12-07 são os lugares (`reserve_places`) e os investimentos
+    (`reserve_assets`) ligados a uma conta ou a um investimento do banco. `writeReserve` copia o
+    saldo de cada lugar ligado e as cotas de cada investimento ligado depois de cada leitura com
+    novidade, para o último valor ficar se o banco sair. A marca antiga `feeds_reserve` ficou sem
+    uso;
   - as transações (`bank_transactions`), pela id da Pluggy.
 - As transações:
   - ficam como a Pluggy manda, com o cartão positivo na compra;

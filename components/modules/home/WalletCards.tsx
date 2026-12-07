@@ -176,9 +176,10 @@ export function CashHomeCard() {
           </p>
         </div>
       )}
-      {invested && invested.totalQuotas > 0 && invested.price !== null && (
+      {invested && invested.totalValue > 0 && (
         <CardNote>
-          {formatBRL(invested.totalValue)} investidos em {invested.ticker}
+          {formatBRL(invested.totalValue)} investidos
+          {invested.assets.length === 1 ? ` em ${invested.assets[0].name}` : ` em ${invested.assets.length} investimentos`}
         </CardNote>
       )}
     </HomeCard>

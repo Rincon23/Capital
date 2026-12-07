@@ -27,7 +27,9 @@ import {
   recurringSettings,
   reminders,
   reminderSettings,
+  reserveAssets,
   reserveContributions,
+  reservePlaces,
   reservePlans,
   xpEvents,
 } from './db/schema';
@@ -63,6 +65,8 @@ export async function clearAccountData(db: Database, userId: string): Promise<vo
     await tx.delete(reservePlans).where(eq(reservePlans.userId, userId));
     await tx.delete(investmentBuckets).where(eq(investmentBuckets.userId, userId));
     await tx.delete(investmentReserves).where(eq(investmentReserves.userId, userId));
+    await tx.delete(reserveAssets).where(eq(reserveAssets.userId, userId));
+    await tx.delete(reservePlaces).where(eq(reservePlaces.userId, userId));
     await tx.delete(cashSettings).where(eq(cashSettings.userId, userId));
     // The Diagrama's answers go with its assets and questions.
     await tx.delete(diagramContributions).where(eq(diagramContributions.userId, userId));

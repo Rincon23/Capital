@@ -301,7 +301,37 @@ export const investmentBucketSchema = z.object({
   id: z.string().min(1).max(100),
   name: z.string().min(1).max(200),
   topicId: z.preprocess(absentAsUndefined, z.string().max(100).optional()),
+  /** The investment whose quotas these are; absent in apps from before several investments. */
+  assetId: z.preprocess(absentAsUndefined, z.string().max(100).optional()),
   quotas: z.number().finite().min(0),
+});
+
+const optionalId = z.preprocess(absentAsUndefined, z.string().min(1).max(100).optional());
+const optionalPositive = z.preprocess(absentAsUndefined, z.number().finite().min(0).optional());
+
+/** A place of the emergency reserve: typed (the amount may be "não informado") or tied to a bank. */
+export const reservePlaceSchema = z
+  .object({
+    id: z.string().min(1).max(100),
+    name: z.string().trim().min(1).max(80),
+    amount: money.min(0).nullable(),
+    bankAccountId: optionalId,
+    bankInvestmentId: optionalId,
+  })
+  .refine((place) => !(place.bankAccountId && place.bankInvestmentId), {
+    message: 'Um lugar da reserva segue uma conta ou um investimento, não os dois.',
+  });
+
+/** An investment of the Reserva investida. Quotas null: "não sei", only a balance. */
+export const reserveAssetSchema = z.object({
+  id: z.string().min(1).max(100),
+  name: z.string().trim().min(1).max(80),
+  ticker: z.preprocess(absentAsUndefined, z.string().trim().min(1).max(20).optional()),
+  cnpj: z.preprocess(absentAsUndefined, z.string().max(20).optional()),
+  bankInvestmentId: optionalId,
+  quotas: z.number().finite().min(0).nullable(),
+  manualPrice: optionalPositive,
+  manualValue: optionalPositive,
 });
 
 export const tickerSchema = z.object({ ticker: z.string().min(1).max(20) });
@@ -343,7 +373,8 @@ export const reserveContributionSchema = z.object({
 });
 
 export const cashSettingsSchema = z.object({
-  reserveAccountAmount: money.min(0),
+  /** Sent by apps from before "Onde está a sua reserva" (2026-12-07); ignored. */
+  reserveAccountAmount: money.min(0).optional(),
   emergencyCosts: z.array(z.object({ label: z.string().max(200), amount: money.min(0) })).max(50),
   reserveMultiplier: z.number().int().min(1).max(60),
 });

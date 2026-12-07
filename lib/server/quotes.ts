@@ -1,7 +1,8 @@
 import 'server-only';
 
 /**
- * The price of the Reserva investida's ticker, asked to the Invest + — the one quote service of the
+ * The prices of the Reserva investida's investments (B3 codes, and funds by their CNPJ, whose quota
+ * the Invest + reads from the CVM), asked to the Invest + — the one quote service of the
  * Orange Pi (since 2026-11-09, when the Diagrama moved there). The Capital + no longer talks to B3
  * or Yahoo itself: the Invest + answers from its cache and only fetches what is old, so a ticker
  * both apps hold is never fetched twice.
@@ -11,10 +12,13 @@ import 'server-only';
  * the last price in `price_cache`.
  */
 
-export type QuoteSource = 'b3' | 'yahoo';
+export type QuoteSource = 'b3' | 'yahoo' | 'cvm';
+
+/** A fund is asked by its CNPJ: "CVM:12345678000190" (the CVM's daily report of the funds). */
+export const CVM_PREFIX = 'CVM:';
 
 export interface FetchedQuote {
-  /** B3 code, upper case, without ".SA" (e.g. "AUPO11"). */
+  /** B3 code, upper case, without ".SA" (e.g. "AUPO11"), or "CVM:<cnpj>" for a fund. */
   ticker: string;
   price: number;
   /** The asset's name as the source gives it, when it gives one. */
@@ -22,6 +26,8 @@ export interface FetchedQuote {
   source: QuoteSource;
   /** When the price was fetched from the source (it may be a few minutes old, from the cache). */
   fetchedAt?: string;
+  /** The day the price is of, when the source says (a fund's quota): YYYY-MM-DD. */
+  quoteDate?: string;
 }
 
 export class QuoteUnavailableError extends Error {
@@ -33,9 +39,14 @@ export class QuoteUnavailableError extends Error {
 
 const TIMEOUT_MS = 15_000;
 
-/** "aupo11.sa " -> "AUPO11". */
+/** "aupo11.sa " -> "AUPO11"; "cvm:12.345.678/0001-90" -> "CVM:12345678000190". */
 export function normalizeTicker(ticker: string): string {
-  return ticker.trim().toUpperCase().replace(/\.SA$/, '');
+  const upper = ticker.trim().toUpperCase();
+  if (upper.startsWith(CVM_PREFIX)) {
+    const digits = upper.slice(CVM_PREFIX.length).replace(/\D/g, '');
+    return digits.length === 14 ? `${CVM_PREFIX}${digits}` : '';
+  }
+  return upper.replace(/\.SA$/, '');
 }
 
 export function quoteServiceUrl(env: NodeJS.ProcessEnv = process.env): string {
@@ -45,7 +56,14 @@ export function quoteServiceUrl(env: NodeJS.ProcessEnv = process.env): string {
 type FetchLike = (input: string, init?: RequestInit) => Promise<Response>;
 
 interface ServiceAnswer {
-  quotes?: { ticker: string; price: number; name?: string; source?: QuoteSource; fetchedAt?: string }[];
+  quotes?: {
+    ticker: string;
+    price: number;
+    name?: string;
+    source?: QuoteSource;
+    fetchedAt?: string;
+    quoteDate?: string;
+  }[];
 }
 
 /**
@@ -78,8 +96,11 @@ export async function fetchQuotes(
         ticker,
         price: quote.price,
         ...(quote.name ? { name: quote.name } : {}),
-        source: quote.source === 'b3' ? 'b3' : 'yahoo',
+        source: quote.source === 'b3' || quote.source === 'cvm' ? quote.source : 'yahoo',
         ...(quote.fetchedAt ? { fetchedAt: quote.fetchedAt } : {}),
+        ...(typeof quote.quoteDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(quote.quoteDate)
+          ? { quoteDate: quote.quoteDate }
+          : {}),
       });
     }
   } catch {
@@ -94,7 +115,9 @@ export async function fetchQuote(ticker: string, fetchImpl: FetchLike = fetch): 
   const quote = (await fetchQuotes([normalized], fetchImpl)).get(normalized);
   if (!quote) {
     throw new QuoteUnavailableError(
-      `Não consegui a cotação de ${normalized} agora. Confira o código do ativo ou tente de novo em instantes.`,
+      normalized.startsWith(CVM_PREFIX)
+        ? 'A cota deste fundo ainda não veio da CVM. Confira o CNPJ ou tente de novo mais tarde.'
+        : `Não consegui a cotação de ${normalized} agora. Confira o código do ativo ou tente de novo em instantes.`,
     );
   }
   return quote;

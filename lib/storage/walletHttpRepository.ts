@@ -7,6 +7,8 @@ import type {
   Month,
   RecurringExpense,
   RecurringSettings,
+  ReserveAsset,
+  ReservePlace,
 } from '../budget/types';
 import type { BillLine } from '../budget/bill';
 import { apiRequest, seg } from './apiClient';
@@ -74,12 +76,24 @@ export class HttpWalletRepository implements WalletRepository {
     return apiRequest('PUT', '/wallet/recurring/settings', settings);
   }
 
-  setTicker(ticker: string): Promise<void> {
-    return apiRequest('PUT', '/wallet/investments', { ticker });
+  savePlace(place: ReservePlace): Promise<void> {
+    return apiRequest('PUT', `/wallet/reserve/places/${seg(place.id)}`, place);
   }
 
-  tradeQuotas(delta: number): Promise<void> {
-    return apiRequest('POST', '/wallet/investments/quotas', { delta });
+  deletePlace(id: string): Promise<void> {
+    return apiRequest('DELETE', `/wallet/reserve/places/${seg(id)}`);
+  }
+
+  saveAsset(asset: ReserveAsset): Promise<void> {
+    return apiRequest('PUT', `/wallet/investments/assets/${seg(asset.id)}`, asset);
+  }
+
+  deleteAsset(id: string): Promise<void> {
+    return apiRequest('DELETE', `/wallet/investments/assets/${seg(id)}`);
+  }
+
+  tradeAssetQuotas(id: string, delta: number): Promise<void> {
+    return apiRequest('POST', `/wallet/investments/assets/${seg(id)}/quotas`, { delta });
   }
 
   saveBucket(bucket: InvestmentBucket): Promise<void> {

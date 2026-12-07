@@ -1,7 +1,7 @@
 import { apiRoute, readJson } from '@/lib/server/http';
 import { allocateSchema } from '@/lib/server/validation';
 
-/** Moves money into a bucket: adds the quotas and charges the bucket's category. */
+/** "Separar / Retirar": money into or out of a parte da reserva, in quotas of its investment. */
 export const POST = apiRoute(async ({ request, wallet }) => {
   await wallet.allocate(await readJson(request, allocateSchema));
 });

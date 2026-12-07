@@ -80,7 +80,17 @@ export interface ReserveSource {
   /** Fixed income and accounts first: what a reserve usually is. */
   usual: boolean;
   balance: number | null;
+  /** A place of "Onde está a sua reserva" follows it. */
   marked: boolean;
+  /** An investment of the Reserva investida follows it (so it can't be a place too). */
+  invested: boolean;
+  /** An investment's code: the B3 ticker of a stock or FII, a fund's CNPJ, the bank's own code. */
+  code?: string | null;
+  /** Pluggy's type of an investment ("MUTUAL_FUND", "EQUITY"…). */
+  type?: string | null;
+  /** Quotas held, and the value of one, when the bank says. */
+  quantity?: number | null;
+  quotaValue?: number | null;
 }
 
 export interface ReserveSourceBank {
@@ -91,10 +101,10 @@ export interface ReserveSourceBank {
   sources: ReserveSource[];
 }
 
-/** The Reserva fed by the banks: what can be marked, and the sum of what is. */
+/** What the banks sent that the Reserva can follow, and the sum of what its places follow. */
 export interface BankReserve {
   banks: ReserveSourceBank[];
-  /** The sum of the marked balances; null when nothing is marked (the person types it). */
+  /** The sum of the balances the places follow; null when no place follows a bank. */
   total: number | null;
 }
 

@@ -1,6 +1,6 @@
 import { apiRoute } from '@/lib/server/http';
 
-/** Fetches a fresh quote (B3, then Yahoo Finance — free, no token) and caches it. */
+/** "Atualizar": fresh quotes of every investment (B3, Yahoo, the CVM — through the Invest +). */
 export const POST = apiRoute(async ({ wallet }) => {
   await wallet.refreshPrice();
 });

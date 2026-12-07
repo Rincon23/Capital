@@ -36,6 +36,7 @@ describe('the line under "Reserva em conta"', () => {
     usual: true,
     balance: 10,
     marked,
+    invested: false,
   });
   const bank = (name: string, lastUpdatedAt: string, marked = true) => ({
     itemId: name,

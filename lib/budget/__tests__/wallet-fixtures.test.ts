@@ -11,7 +11,7 @@ import {
   remainingInstallments,
   sortInstallments,
 } from '../installments';
-import { freeReserveQuotas, quotasForAmount, summarizeInvestments } from '../investments';
+import { freeQuotasOf, quotasForAmount, summarizeInvestments } from '../investments';
 import type { InstallmentPlan, InvestmentBucket } from '../types';
 
 /**
@@ -154,18 +154,19 @@ describe('parcelas viram gasto no mês do vencimento', () => {
 describe('reserva investida e caixa em 15/09/2026 (fixtures da spec §9)', () => {
   const PRICE = 110.24;
   const BUCKETS: InvestmentBucket[] = [
-    { id: 'b1', name: 'Metas', topicId: 'metas', quotas: 49.29754824469445 },
-    { id: 'b2', name: 'Conhecimento', topicId: 'conhecimento', quotas: 15.264317071781342 },
+    { id: 'b1', name: 'Metas', topicId: 'metas', assetId: 'a1', quotas: 49.29754824469445 },
+    { id: 'b2', name: 'Conhecimento', topicId: 'conhecimento', assetId: 'a1', quotas: 15.264317071781342 },
   ];
   const summary = summarizeInvestments(
-    { ticker: 'AUPO11', totalQuotas: 228 },
+    [{ id: 'a1', name: 'AUPO11', ticker: 'AUPO11', quotas: 228 }],
     BUCKETS,
-    { ticker: 'AUPO11', price: PRICE, fetchedAt: '2026-09-15T13:00:00.000Z' },
+    new Map([['AUPO11', { ticker: 'AUPO11', price: PRICE, fetchedAt: '2026-09-15T13:00:00.000Z' }]]),
+    new Map(),
     new Date('2026-09-15T13:30:00.000Z'),
   );
 
-  it('divide as cotas entre a reserva livre e as categorias da reserva', () => {
-    expect(freeReserveQuotas({ totalQuotas: 228 }, BUCKETS)).toBeCloseTo(163.4381, 4);
+  it('divide as cotas entre fora das partes e as partes da reserva', () => {
+    expect(freeQuotasOf(228, BUCKETS)).toBeCloseTo(163.4381, 4);
     expectMoney(summary.freeValue, 18017.42);
     expectMoney(summary.buckets[0].value, 5434.56);
     expectMoney(summary.buckets[1].value, 1682.74);
@@ -179,7 +180,6 @@ describe('reserva investida e caixa em 15/09/2026 (fixtures da spec §9)', () =>
   it('fecha o relatório do caixa da planilha', () => {
     const report = computeCashReport({
       settings: {
-        reserveAccountAmount: 1000,
         emergencyCosts: [
           { label: 'Faculdade', amount: 500 },
           { label: 'Contas', amount: 900 },
@@ -188,6 +188,7 @@ describe('reserva investida e caixa em 15/09/2026 (fixtures da spec §9)', () =>
         ],
         reserveMultiplier: 6,
       },
+      reserveAccount: 1000,
       investedReserve: summary.freeValue,
       cardDebt: -728.42,
       installmentDebt: installmentDebt(PLANS, () => MONTH),

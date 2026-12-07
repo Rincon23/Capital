@@ -34,6 +34,7 @@ export async function register() {
     { runCarryOnCloseMigration },
     { runFixedTopicsMigration },
     { runCardBillByDueMigration },
+    { runReserveAssetsMigration },
     { syncModules },
   ] = await Promise.all([
     import('./lib/server/scheduler'),
@@ -46,6 +47,7 @@ export async function register() {
     import('./lib/server/carryOnCloseMigration'),
     import('./lib/server/fixedTopicsMigration'),
     import('./lib/server/cardBillByDueMigration'),
+    import('./lib/server/reserveAssetsMigration'),
     import('./lib/server/adminRepository'),
   ]);
 
@@ -96,6 +98,12 @@ export async function register() {
     await runCardBillByDueMigration(getDb());
   } catch (err) {
     console.error('[cartão] falha ao nomear as faturas pelo vencimento:', err);
+  }
+
+  try {
+    await runReserveAssetsMigration(getDb());
+  } catch (err) {
+    console.error('[reserva] falha ao criar os lugares e os investimentos da reserva:', err);
   }
 
   // Every start: each account's modules as its access says (all, but the restricted ones it may

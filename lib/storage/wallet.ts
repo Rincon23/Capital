@@ -3,7 +3,7 @@ import type { CardBill } from '../budget/cards';
 import type { AdvanceInput } from '../budget/installments';
 import type { CategoryKind } from '../budget/types';
 import type { ReservePlan, ReservePlanSummary } from '../budget/reserve';
-import type { CashReport } from '../budget/cash';
+import type { CashReport, ReservePlaceSummary } from '../budget/cash';
 import type { InvestmentSummary } from '../budget/investments';
 import type {
   CardSettings,
@@ -14,6 +14,8 @@ import type {
   Month,
   RecurringExpense,
   RecurringSettings,
+  ReserveAsset,
+  ReservePlace,
 } from '../budget/types';
 import type { RecurringLaunch } from '../budget/recurring';
 
@@ -43,6 +45,8 @@ export interface WalletSnapshot {
     report: CashReport;
     /** O plano de recompor a reserva, quando existe um (ver `lib/budget/reserve.ts`). */
     plan: ReservePlanSummary | null;
+    /** "Onde está a sua reserva": each place, valued (typed or from a bank). */
+    places: ReservePlaceSummary[];
   };
   /** The day the server used for "hoje" (America/Sao_Paulo), so both sides agree. */
   today: string;
@@ -58,7 +62,7 @@ export interface AllocateInput {
   bucketId: string;
   /** How much money to move, in BRL. Always positive; `direction` says which way. */
   amount: number;
-  /** 'in' guarda dinheiro na categoria, 'out' retira. Absent means 'in' (older clients). */
+  /** 'in' separa dinheiro na parte, 'out' retira. Absent means 'in' (older clients). */
   direction?: 'in' | 'out';
   /** Competence the resulting expense is written to. */
   month: Month;
@@ -107,14 +111,20 @@ export interface WalletRepository {
   unpayBill(input: BillRef): Promise<void>;
   saveCardSettings(settings: CardSettings): Promise<void>;
 
-  setTicker(ticker: string): Promise<void>;
-  /** Buys (positive) or sells (negative) quotas of the reserve. */
-  tradeQuotas(delta: number): Promise<void>;
+  /** A place of the emergency reserve ("Onde está a sua reserva"), typed or tied to a bank. */
+  savePlace(place: ReservePlace): Promise<void>;
+  deletePlace(id: string): Promise<void>;
+  /** An investment of the Reserva investida (AUPO11, a fund…). */
+  saveAsset(asset: ReserveAsset): Promise<void>;
+  /** Deletes the investment and its partes (their expenses stay). */
+  deleteAsset(id: string): Promise<void>;
+  /** Buys (positive) or sells (negative) quotas of one investment. */
+  tradeAssetQuotas(id: string, delta: number): Promise<void>;
   saveBucket(bucket: InvestmentBucket): Promise<void>;
   deleteBucket(id: string): Promise<void>;
-  /** Moves money in or out of a bucket: the quotas follow, and so does the bucket's category. */
+  /** "Separar / Retirar": money in or out of a parte; its quotas follow, and so does its category. */
   allocate(input: AllocateInput): Promise<void>;
-  /** Asks the server for a fresh quote. */
+  /** Asks the server for fresh quotes of every investment. */
   refreshPrice(): Promise<void>;
 
   saveCashSettings(settings: CashSettings): Promise<void>;
