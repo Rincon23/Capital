@@ -342,10 +342,42 @@ describe('PostgresWalletRepository', () => {
     await wallet.tradeAssetQuotas('fii', 5);
     expect((await wallet.getSnapshot()).investments.assets[1]).toMatchObject({ heldQuotas: 15, value: 750 });
 
+    // With quotas in a parte it is refused; once the parte is empty, the parte goes with it.
+    await expect(wallet.deleteAsset('fii')).rejects.toThrow(/1 parte da reserva: Viagem \(2 cotas\)/);
+    await wallet.saveBucket({ id: 'b2', name: 'Viagem', topicId: await topicId(budget), assetId: 'fii', quotas: 0 });
     await wallet.deleteAsset('fii');
     const { investments } = await wallet.getSnapshot();
     expect(investments.assets.map((asset) => asset.id)).toEqual(['prev']);
     expect(investments.buckets).toEqual([]);
+  });
+
+  it('never deletes an investment with money in its partes; Retirar tudo empties them exactly', async () => {
+    const { budget, wallet } = await newAccount();
+    const metas = await topicId(budget, 'Metas');
+    const month = currentMonthKey();
+    await setPrice('AUPO11', 111.93);
+    await wallet.saveAsset({ id: 'principal', name: 'AUPO11', ticker: 'AUPO11', quotas: 100 });
+    await wallet.saveBucket({ id: 'b1', name: 'Metas', topicId: metas, assetId: 'principal', quotas: 65.8412 });
+    await wallet.saveBucket({ id: 'b2', name: 'Conhecimentos', topicId: metas, assetId: 'principal', quotas: 8.1297 });
+
+    const refusal = await wallet.deleteAsset('principal').catch((err: Error & { code?: string }) => err);
+    expect(refusal).toMatchObject({ code: 'ASSET_HAS_PARTS' });
+    expect((refusal as Error).message).toBe(
+      'Este investimento tem 2 partes da reserva: Metas (65,84 cotas) e Conhecimentos (8,13 cotas). ' +
+        'Retire o dinheiro das partes em “Separar / Retirar” antes de excluir.',
+    );
+    expect((await wallet.getSnapshot()).investments.buckets).toHaveLength(2);
+
+    // "Retirar tudo" sends what the screen shows, in cents: the parte ends at exactly zero.
+    for (const bucket of (await wallet.getSnapshot()).investments.buckets) {
+      await wallet.allocate({ bucketId: bucket.id, amount: bucket.value, direction: 'out', month, date: todayISO() });
+    }
+    const emptied = await wallet.getSnapshot();
+    expect(emptied.investments.buckets.map((bucket) => bucket.quotas)).toEqual([0, 0]);
+    expect(emptied.investments.assets[0].freeQuotas).toBe(100);
+
+    await wallet.deleteAsset('principal');
+    expect((await wallet.getSnapshot()).investments).toMatchObject({ assets: [], buckets: [] });
   });
 
   it('onde está a sua reserva: places typed or not informed, summed in the report', async () => {

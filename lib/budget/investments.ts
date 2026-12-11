@@ -30,6 +30,30 @@ export function freeQuotasOf(totalQuotas: number, buckets: Pick<InvestmentBucket
   return totalQuotas - allocated;
 }
 
+/** Below this a parte counts as empty (fractions of quotas left by rounding). */
+export const EMPTY_PART_QUOTAS = 1e-9;
+
+/** The partes that still hold quotas: an investment with any of them can't be deleted. */
+export function fullParts<T extends Pick<InvestmentBucket, 'quotas'>>(parts: T[]): T[] {
+  return parts.filter((part) => part.quotas > EMPTY_PART_QUOTAS);
+}
+
+/**
+ * Why an investment can't be deleted yet, in the same words on the screen and in the server's
+ * answer: "Este investimento tem 2 partes da reserva: Metas (65,84 cotas) e Conhecimentos (8,13
+ * cotas). …"
+ */
+export function fullPartsMessage(parts: Pick<InvestmentBucket, 'name' | 'quotas'>[]): string {
+  const items = parts.map((part) => {
+    const digits = part.quotas < 0.01 ? 4 : 2;
+    const quotas = part.quotas.toLocaleString('pt-BR', { maximumFractionDigits: digits });
+    return `${part.name} (${quotas} ${part.quotas === 1 ? 'cota' : 'cotas'})`;
+  });
+  const list = items.length === 1 ? items[0] : `${items.slice(0, -1).join(', ')} e ${items[items.length - 1]}`;
+  const count = parts.length === 1 ? '1 parte da reserva' : `${parts.length} partes da reserva`;
+  return `Este investimento tem ${count}: ${list}. Retire o dinheiro das partes em “Separar / Retirar” antes de excluir.`;
+}
+
 /** How many quotas `amount` buys at `price`. Fractional, like the spreadsheet. */
 export function quotasForAmount(amount: number, price: number): number {
   if (!(price > 0)) return 0;

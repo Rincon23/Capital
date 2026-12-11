@@ -169,6 +169,12 @@ export const cashChecks: SelfCheck[] = [
         expectEqual(investments.freeValue, 1300, 'Fora das partes');
         expectEqual(investments.buckets[0]?.value, 200, 'Valor da parte');
         expectEqual(cash.report.investedReserve, 1300, 'Investida que conta na emergência');
+        const refused = await wallet.deleteAsset('autoteste-cotas').then(
+          () => false,
+          () => true,
+        );
+        expect(refused, 'Excluiu um investimento com cotas nas partes (as partes se perderiam).');
+        expectEqual((await wallet.getSnapshot()).investments.buckets.length, 1, 'Partes depois da recusa');
       }),
   },
   {

@@ -93,6 +93,11 @@ meses).
   investimento da Investida, nunca os dois (servidor recusa com ALREADY_IN_RESERVE; índices únicos).
 - **Cada parte da reserva fica num investimento só**; um investimento "só o saldo" (sem cotas) não
   recebe partes.
+- **Nunca excluir um investimento com cotas nas partes.** Cotas numa parte são dinheiro que o
+  orçamento já gastou: só saem por "Retirar" (com o estorno). O servidor recusa (`deleteAsset` →
+  400 ASSET_HAS_PARTS, mensagem de `fullPartsMessage`) e a tela leva para "Retirar" na parte cheia;
+  partes com 0 cotas saem junto. "Retirar tudo" zera a parte (sobra de menos de meio centavo vira 0).
+  (2026-12-11: o dono perdeu Metas e Conhecimentos ao excluir o AUPO11; recuperado pelo backup.)
 - Ninguém tem banco pré-marcado como reserva: na Reserva pelos bancos nada vem marcado.
 - A tela nunca depende de uma resposta ao vivo da cotação para abrir.
 

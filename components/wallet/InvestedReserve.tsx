@@ -9,6 +9,8 @@ import {
   formatCnpj,
   formatDayMonth,
   formatMonthLabel,
+  fullParts,
+  fullPartsMessage,
   normalizeCnpj,
   parseAmountInput,
   quotasForAmount,
@@ -125,7 +127,8 @@ export function InvestedReserve({
   const { showToast } = useToast();
   const [trading, setTrading] = useState<AssetSummary | null>(null);
   const [editingAsset, setEditingAsset] = useState<AssetSummary | null>(null);
-  const [allocating, setAllocating] = useState(false);
+  /** "Separar / Retirar" open; from "Excluir" it opens on "Retirar" and the parte to empty. */
+  const [allocating, setAllocating] = useState<{ direction: 'in' | 'out'; bucketId?: string } | null>(null);
   const [editingBucket, setEditingBucket] = useState<InvestmentBucket | 'new' | null>(null);
   const [refreshing, setRefreshing] = useState(false);
 
@@ -189,7 +192,7 @@ export function InvestedReserve({
           {canAllocate && (
             <button
               type="button"
-              onClick={() => setAllocating(true)}
+              onClick={() => setAllocating({ direction: 'in' })}
               disabled={allocatable.length === 0}
               className="bg-primary text-primary-foreground min-h-[44px] flex-1 rounded-lg px-3 text-sm font-semibold disabled:opacity-50"
             >
@@ -379,6 +382,8 @@ export function InvestedReserve({
         <AssetSheet
           asset={editingAsset}
           parts={editingAsset ? investments.buckets.filter((bucket) => bucket.assetId === editingAsset.id) : []}
+          canRetire={canAllocate}
+          onRetire={(bucketId) => setAllocating({ direction: 'out', bucketId })}
           onClose={() => {
             setEditingAsset(null);
             onCreatingAssetChange(false);
@@ -391,11 +396,13 @@ export function InvestedReserve({
           buckets={allocatable.map((bucket) => ({ ...bucket, price: priceOf.get(bucket.assetId ?? '') ?? 0 }))}
           manyAssets={manyAssets}
           month={month}
-          onClose={() => setAllocating(false)}
+          initialDirection={allocating.direction}
+          initialBucketId={allocating.bucketId}
+          onClose={() => setAllocating(null)}
           onSave={async (bucketId, amount, direction) => {
             try {
               await run(() => walletRepository.allocate({ bucketId, amount, direction, month, date: todayISO() }));
-              setAllocating(false);
+              setAllocating(null);
               showToast(
                 direction === 'out'
                   ? 'Retirado: o valor voltou para fora das partes.'
@@ -457,10 +464,16 @@ function marketCodeOf(code: string | null | undefined): string {
 function AssetSheet({
   asset,
   parts,
+  canRetire,
+  onRetire,
   onClose,
 }: {
   asset: AssetSummary | null;
   parts: InvestmentBucketSummary[];
+  /** "Separar / Retirar" is there (it needs Lançamentos). */
+  canRetire: boolean;
+  /** Opens "Retirar" on this parte, to empty it before deleting the investment. */
+  onRetire: (bucketId: string) => void;
   onClose: () => void;
 }) {
   const { settings } = useSettings();
@@ -541,12 +554,38 @@ function AssetSheet({
 
   async function handleDelete() {
     if (!asset) return;
+    // Quotas in a parte are money the budget already spent: they leave only by "Retirar", with
+    // its estorno — never deleted along with the investment (the server refuses it too).
+    const full = fullParts(parts);
+    if (full.length > 0) {
+      const retire = canRetire && asset.price !== null;
+      const why = !canRetire
+        ? ' Retirar lança a devolução no mês, então precisa do módulo Lançamentos ligado.'
+        : asset.price === null
+          ? ' Sem a cota não dá para retirar: informe o valor de uma cota primeiro.'
+          : '';
+      const go = await confirm({
+        title: 'Ainda não dá para excluir',
+        message: fullPartsMessage(full) + why,
+        confirmLabel: retire ? 'Ir para Retirar' : 'Entendi',
+        cancelLabel: 'Voltar',
+      });
+      if (go && retire) {
+        onClose();
+        onRetire(full[0].id);
+      }
+      return;
+    }
+    const empty = parts.map((part) => part.name);
     const confirmed = await confirm({
       title: 'Excluir investimento',
-      message:
-        parts.length > 0
-          ? `"${asset.name}" sai da reserva, com as partes dele: ${parts.map((part) => part.name).join(', ')}.`
-          : `"${asset.name}" sai da reserva.`,
+      message: [
+        `"${asset.name}" sai da reserva${asset.hasValue ? `, e os ${formatBRL(asset.value)} dele deixam de contar no total guardado` : ''}.`,
+        empty.length > 0 ? `As partes vazias saem junto: ${empty.join(', ')}.` : '',
+        'Não dá para desfazer.',
+      ]
+        .filter(Boolean)
+        .join(' '),
       confirmLabel: 'Excluir',
       cancelLabel: 'Manter',
       destructive: true,
@@ -903,17 +942,23 @@ function AllocateSheet({
   buckets,
   manyAssets,
   month,
+  initialDirection = 'in',
+  initialBucketId,
   onClose,
   onSave,
 }: {
   buckets: (InvestmentBucketSummary & { price: number })[];
   manyAssets: boolean;
   month: string;
+  initialDirection?: 'in' | 'out';
+  initialBucketId?: string;
   onClose: () => void;
   onSave: (bucketId: string, amount: number, direction: 'in' | 'out') => Promise<void>;
 }) {
-  const [direction, setDirection] = useState<'in' | 'out'>('in');
-  const [bucketId, setBucketId] = useState(buckets[0]?.id ?? '');
+  const [direction, setDirection] = useState<'in' | 'out'>(initialDirection);
+  const [bucketId, setBucketId] = useState(
+    initialBucketId && buckets.some((item) => item.id === initialBucketId) ? initialBucketId : (buckets[0]?.id ?? ''),
+  );
   const [amount, setAmount] = useState('');
   const [saving, setSaving] = useState(false);
   const parsed = parseAmountInput(amount);
@@ -921,7 +966,7 @@ function AllocateSheet({
   const price = bucket?.price ?? 0;
   const out = direction === 'out';
   // A parte só entrega o que tem, e o que ela tem são cotas.
-  const tooMuch = out && !!bucket && quotasForAmount(parsed, price) > bucket.quotas;
+  const tooMuch = out && !!bucket && parsed > bucket.value;
 
   return (
     <BottomSheet open title="Separar ou retirar" onClose={onClose}>
@@ -961,6 +1006,15 @@ function AllocateSheet({
         </div>
 
         <AmountInput value={amount} onChange={setAmount} autoFocus />
+        {out && bucket && bucket.value > 0 && (
+          <button
+            type="button"
+            onClick={() => setAmount(amountToInputValue(bucket.value))}
+            className="text-primary -mt-3 min-h-[36px] self-start text-sm font-semibold"
+          >
+            Retirar tudo ({formatBRL(bucket.value)})
+          </button>
+        )}
 
         <label className="text-muted flex flex-col gap-1.5 text-sm font-medium">
           Parte da reserva

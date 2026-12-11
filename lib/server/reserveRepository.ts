@@ -6,6 +6,8 @@ import {
 } from '../budget/cash';
 import { createId } from '../budget/id';
 import {
+  fullParts,
+  fullPartsMessage,
   isPriceStale,
   marketKeyOf,
   normalizeCnpj,
@@ -493,7 +495,17 @@ export class PostgresReserveRepository {
   }
 
   /** The investment goes, and its partes with it (their expenses stay in the months). */
+  /**
+   * Deletes an investment. Never with quotas in its partes: they are money the budget already
+   * spent, so they leave only by "Retirar" (with its estorno). Empty partes go with it.
+   */
   async deleteAsset(id: string): Promise<void> {
+    const parts = await this.db
+      .select({ name: investmentBuckets.name, quotas: investmentBuckets.quotas })
+      .from(investmentBuckets)
+      .where(and(eq(investmentBuckets.userId, this.userId), eq(investmentBuckets.assetId, id)));
+    const full = fullParts(parts);
+    if (full.length > 0) throw new HttpError(400, 'ASSET_HAS_PARTS', fullPartsMessage(full));
     await this.db.transaction(async (tx) => {
       await tx
         .delete(investmentBuckets)
@@ -651,7 +663,9 @@ export class PostgresReserveRepository {
 
     const out = input.direction === 'out';
     const quotas = quotasForAmount(input.amount, price);
-    if (out && quotas > bucket.quotas + 1e-9) {
+    // What the parte holds, in reais as the screen shows it: taking all of it out is allowed even
+    // when the rounding of the cents asks for a sliver more than its quotas.
+    if (out && round2(input.amount) > round2(bucket.quotas * price)) {
       throw new HttpError(
         400,
         'NOT_ENOUGH_QUOTAS',
@@ -670,10 +684,14 @@ export class PostgresReserveRepository {
       source: 'investment',
     };
 
+    // Whatever is left worth less than half a cent is a leftover of the rounding: the parte is empty.
+    let remaining = Math.max(0, out ? bucket.quotas - quotas : bucket.quotas + quotas);
+    if (out && round2(remaining * price) === 0) remaining = 0;
+
     await this.budget.writeWith(async ({ tx, addExpense }) => {
       await tx
         .update(investmentBuckets)
-        .set({ quotas: Math.max(0, out ? bucket.quotas - quotas : bucket.quotas + quotas), assetId })
+        .set({ quotas: remaining, assetId })
         .where(and(eq(investmentBuckets.userId, this.userId), eq(investmentBuckets.id, bucket.id)));
       await addExpense(input.month, expense);
     });
