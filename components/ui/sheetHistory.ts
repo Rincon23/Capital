@@ -67,6 +67,16 @@ export function pushSheetEntry(): string {
   return entry;
 }
 
+/** Whether any sheet (or anything else the back button closes) is open over the screen. */
+export function hasOpenSheet(): boolean {
+  return open.length > 0;
+}
+
+/** Whether the sheet of `entry` is the one on top (a confirmation can open over a form). */
+export function isTopSheet(entry: string | null): boolean {
+  return open.at(-1)?.entry === (entry ?? '');
+}
+
 export function registerSheet(sheet: SheetEntry): () => void {
   open.push(sheet);
   return () => {

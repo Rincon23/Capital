@@ -12,7 +12,9 @@ Nunca chame de "orçamento por envelopes": é **orçamento por categorias**.
 
 `/mes/[mês]/categorias`, em ordem: no topo **Renda** e **Total gasto** (o que foi para
 Investimentos fica fora, numa linha "Fora isso, você separou R$ X para investir"); as quatro
-categorias, cada card com a **Sobra** em destaque sobre a barra do limite ("20% da renda" no canto,
+categorias, cada card com a **Sobra** ("Passou" ao estourar; "Falta investir" em Investimentos) e, havendo
+contas do mês por lançar, "Depois das contas: R$ X" (`TopicStanding`, `usePendingBills`,
+`pendingBillsByTopic`), em destaque sobre a barra do limite ("20% da renda" no canto,
 "Gastou" e "Limite" pequenos); custos fixos e imprevistos com quanto cada categoria paga; e, no fim,
 fechar o mês. Detalhe em `/mes/[mês]/categoria/[id]`. Sem renda no mês, aviso com "Registrar renda".
 

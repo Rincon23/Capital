@@ -17,6 +17,7 @@ import {
   type CardDays,
   type CreditCard,
 } from '@/lib/budget';
+import { AmountField, selectOnFocus } from '@/components/ui/AmountInput';
 import { BottomSheet } from '@/components/ui/BottomSheet';
 import { Chip } from '@/components/ui/Chip';
 import { Switch } from '@/components/ui/Switch';
@@ -113,6 +114,8 @@ export function CardFormSheet({
         ...(initial?.color ? { color: initial.color } : {}),
         order: initial?.order ?? order,
       });
+    } catch (err) {
+      setErrors([err instanceof Error ? err.message : 'Não foi possível salvar. Tente de novo.']);
     } finally {
       setSaving(false);
     }
@@ -163,6 +166,7 @@ export function CardFormSheet({
             Vence no dia
             <input
               type="number"
+              onFocus={selectOnFocus}
               inputMode="numeric"
               min={1}
               max={31}
@@ -188,6 +192,7 @@ export function CardFormSheet({
               <input
                 id="card-closing-day"
                 type="number"
+                onFocus={selectOnFocus}
                 inputMode="numeric"
                 min={1}
                 max={31}
@@ -212,11 +217,9 @@ export function CardFormSheet({
 
         <label className="text-muted flex flex-col gap-1.5 text-sm font-medium">
           Limite
-          <input
-            type="text"
-            inputMode="decimal"
+          <AmountField
             value={limit}
-            onChange={(event) => setLimit(event.target.value)}
+            onChange={setLimit}
             placeholder="R$ 0,00"
             className={`${INPUT} w-40`}
           />

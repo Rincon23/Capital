@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { currentMonthKey, type Month } from '@/lib/budget';
+import { useAppReturn } from '@/lib/hooks/useAppReturn';
 import { homeHref } from '@/lib/modules';
 
 /**
@@ -17,6 +18,9 @@ export function useHomeHref(): string {
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setMonth(currentMonthKey());
   }, []);
+
+  // Back on another day, maybe in another month.
+  useAppReturn(() => setMonth(currentMonthKey()));
 
   return homeHref(month);
 }

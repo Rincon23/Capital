@@ -43,6 +43,10 @@ de uma tela é do chat do módulo dela; quando a mudança aqui muda várias tela
   celular fecha a folha de cima e só pergunta "Salvar as alterações?" se algo mudou. Folha cuja ação
   não é edição passa `confirmDiscard={false}`. Folha aberta de dentro de algo com `transform` vai por
   portal para o `document.body`.
+- **Voltar ao app relê os dados** em silêncio (`lib/hooks/useAppReturn.ts`: visível de novo, bfcache ou
+  aviso do service worker). Tela nova que guarda dados do servidor usa o mesmo hook.
+- **Campo de valor**: tocar num valor já preenchido seleciona tudo; o segundo toque põe o cursor no fim
+  (`AmountInput`/`AmountField`; `selectOnFocus` nos numéricos). Apagar sempre pergunta (`useConfirm`).
 - **Pouco texto**: no máximo uma linha curta de ajuda visível por tela; o resto num ⓘ ou fora. Erro
   curto ("Não foi possível salvar. Tente de novo."). Confirmação: título e uma frase.
 - Palavras do dia a dia (tabela "Palavras da interface" do README): "na fatura de", "Falta para a

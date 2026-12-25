@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { Percent } from 'lucide-react';
 import {
@@ -10,7 +11,10 @@ import {
   formatMonthName,
   investmentTopicId,
   nextMonth,
+  pendingBillsByTopic,
 } from '@/lib/budget';
+import { isModuleOn } from '@/lib/modules';
+import { usePendingBills } from '@/lib/hooks/usePendingBills';
 import { useMonthsToClose } from '@/lib/hooks/useMonthsToClose';
 import { PageHeader } from '@/components/layout/PageHeader';
 import { useMissions } from '@/components/missions/MissionsProvider';
@@ -49,6 +53,7 @@ function Categorias() {
     useMonthContext();
   const { settings, saveSettings } = useSettings();
   const toClose = useMonthsToClose(month, settings?.topics);
+  const bills = usePendingBills(month, isModuleOn(settings, 'recurring'), monthData);
   const { showToast } = useToast();
   const router = useRouter();
   const [closing, setClosing] = useState(false);
@@ -100,6 +105,8 @@ function Categorias() {
   // A month is only closed once it is over: today's month (and any later one) has no button for it.
   const ended = month < currentMonthKey();
   const investing = settings ? investmentTopicId(settings.topics) : undefined;
+  const billsShare =
+    summary && bills ? pendingBillsByTopic(bills.pending, summary.topics, bills.today, bills.cards) : null;
   const shared = summary ? summary.fixedTotal + summary.unforeseenTotal : 0;
   const thisMonth = formatMonthName(month).toLowerCase();
   const followingMonth = formatMonthName(nextMonth(month)).toLowerCase();
@@ -180,9 +187,23 @@ function Categorias() {
                   Ajustar as %
                 </button>
               </div>
-              {/* Why a limit is not just the % of the income — or why it will still go down. The
-                  questions of the first visit previewed the limits with the costs already in. */}
-              {shared > 0 ? (
+              {/* Why a limit is not just the % of the income — or why it will still go down: the
+                  bills not launched yet, which each category below already says apart. */}
+              {bills && bills.total > 0 ? (
+                <Link
+                  href="/carteira/recorrentes"
+                  className="text-primary -mt-2 inline-flex min-h-[36px] items-center self-start text-sm font-semibold"
+                >
+                  Faltam {formatBRL(bills.total)} em contas do mês ›
+                </Link>
+              ) : bills && !bills.any && shared === 0 ? (
+                <Link
+                  href="/carteira/recorrentes"
+                  className="text-primary -mt-2 inline-flex min-h-[36px] items-center self-start text-sm font-semibold"
+                >
+                  Aluguel, luz? Cadastre em Contas do mês ›
+                </Link>
+              ) : shared > 0 ? (
                 <p className="text-muted -mt-1 text-xs">
                   Já descontam {formatBRL(shared)} de custos fixos e imprevistos.
                 </p>
@@ -201,6 +222,7 @@ function Categorias() {
                     month={month}
                     topic={topic}
                     investing={topic.topicId === investing}
+                    billsShare={billsShare?.get(topic.topicId)}
                   />
                 ))}
               </div>

@@ -2,6 +2,7 @@ import type { ComponentProps } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { DEFAULT_SPECIAL_CATEGORY_LABELS, type Expense, type TopicConfig } from '@/lib/budget';
+import { ConfirmProvider } from '@/components/ui/ConfirmSheet';
 import { ExpenseFormSheet } from '../ExpenseFormSheet';
 
 const TOPICS: TopicConfig[] = [
@@ -12,14 +13,16 @@ const TOPICS: TopicConfig[] = [
 function renderSheet(props: Partial<ComponentProps<typeof ExpenseFormSheet>> = {}) {
   const onSave = vi.fn().mockResolvedValue(undefined);
   render(
-    <ExpenseFormSheet
-      month="2026-09"
-      topics={TOPICS}
-      specialCategories={DEFAULT_SPECIAL_CATEGORY_LABELS}
-      onClose={vi.fn()}
-      onSave={onSave}
-      {...props}
-    />,
+    <ConfirmProvider>
+      <ExpenseFormSheet
+        month="2026-09"
+        topics={TOPICS}
+        specialCategories={DEFAULT_SPECIAL_CATEGORY_LABELS}
+        onClose={vi.fn()}
+        onSave={onSave}
+        {...props}
+      />
+    </ConfirmProvider>,
   );
   return { onSave };
 }
@@ -91,6 +94,30 @@ describe('ExpenseFormSheet e a categoria "Reembolso"', () => {
   });
 });
 
+describe('excluir um gasto', () => {
+  it('pergunta antes, dizendo o que sai de qual mês', async () => {
+    const onDelete = vi.fn().mockResolvedValue(undefined);
+    renderSheet({
+      onDelete,
+      initial: {
+        id: 'e1',
+        categoryKind: 'topic',
+        topicId: 'metas',
+        description: 'Mercado',
+        amount: 55,
+        date: '2026-09-03',
+        singleInstallmentCard: false,
+      },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Excluir' }));
+    expect(await screen.findByText('Excluir Mercado?')).toBeInTheDocument();
+    expect(screen.getByText(/55,00 sai de setembro\.$/)).toBeInTheDocument();
+    expect(onDelete).not.toHaveBeenCalled();
+    fireEvent.click(screen.getAllByRole('button', { name: 'Excluir' }).at(-1)!);
+    await waitFor(() => expect(onDelete).toHaveBeenCalledWith('e1'));
+  });
+});
+
 describe('ExpenseFormSheet sem o módulo Cartão de crédito', () => {
   it('não pergunta se a compra foi no cartão e salva sem marcar', async () => {
     const { onSave } = renderSheet({ cardEnabled: false });
@@ -119,6 +146,19 @@ describe('ExpenseFormSheet sem o módulo Cartão de crédito', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Salvar' }));
     await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1));
     expect((onSave.mock.calls[0][0] as Expense).singleInstallmentCard).toBe(true);
+  });
+});
+
+describe('compra no cartão sem nenhum cartão cadastrado', () => {
+  it('pergunta em qual cartão, com "+ Cadastrar cartão" e "Não informar"', () => {
+    renderSheet();
+    fireEvent.click(screen.getByRole('checkbox'));
+    expect(screen.getByText('Em qual cartão?')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Não informar' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '+ Cadastrar cartão' }));
+    expect(screen.getByRole('dialog', { name: 'Novo cartão' })).toBeInTheDocument();
+    // The purchase being typed stays open behind it.
+    expect(screen.getByRole('dialog', { name: 'Lançar gasto' })).toBeInTheDocument();
   });
 });
 
@@ -152,6 +192,6 @@ describe('ExpenseFormSheet com a data de um mês anterior', () => {
     renderSheet({ lateDestinationOf });
     fireEvent.change(screen.getByLabelText('Data'), { target: { value: '2026-08-30' } });
     await waitFor(() => expect(lateDestinationOf).toHaveBeenCalled());
-    expect(screen.getByText('Essa data está fora de 2026-09. Tudo bem, é só um aviso.')).toBeInTheDocument();
+    expect(screen.getByText('Conta em setembro, mesmo com data de agosto.')).toBeInTheDocument();
   });
 });

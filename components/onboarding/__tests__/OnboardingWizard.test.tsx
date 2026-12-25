@@ -8,6 +8,7 @@ import {
   type BudgetSettings,
 } from '@/lib/budget';
 import { budgetRepository } from '@/lib/storage';
+import { setUnforeseenEstimate } from '@/lib/storage/preferences';
 import { ConfirmProvider } from '@/components/ui/ConfirmSheet';
 import { OnboardingWizard } from '../OnboardingWizard';
 
@@ -111,6 +112,22 @@ describe('OnboardingWizard (configuração das categorias)', () => {
     const topics = (saveSettings.mock.calls[0][0] as BudgetSettings).topics;
     expect(topics.map((t) => t.name)).toEqual(DEFAULT_TOPICS.map((t) => t.name));
     expect(topics.map((t) => t.targetPct)).toEqual([0.1, 0.45, 0.35, 0.1]);
+  });
+
+  it('"Ajustar as %" desconta os imprevistos que o mês já tem, sem virar a estimativa da pessoa', async () => {
+    vi.mocked(budgetRepository.peekMonth).mockResolvedValueOnce({
+      incomes: [{ id: 'r', source: 'Salário', amount: 3000 }],
+      expenses: [
+        { id: 'a', categoryKind: 'fixedCost', amount: 1000 },
+        { id: 'b', categoryKind: 'unforeseen', amount: 200 },
+      ],
+    } as never);
+    const { onComplete } = renderWizard(true);
+    // Prazeres: 20% of R$ 3.000 minus 20% of R$ 1.200.
+    expect(await screen.findByText('R$ 360,00')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Pronto' }));
+    await waitFor(() => expect(onComplete).toHaveBeenCalledTimes(1));
+    expect(setUnforeseenEstimate).not.toHaveBeenCalledWith(200);
   });
 
   it('"Ajustar as %" abre direto nas %, e "Voltar" ainda chega nas outras perguntas', () => {

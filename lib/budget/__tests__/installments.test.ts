@@ -8,6 +8,7 @@ import {
   advanceProblem,
   advanceTotal,
   advancedPlanOf,
+  chargeAmount,
   expenseDayLabel,
   expenseListDate,
   installmentDebt,
@@ -71,6 +72,22 @@ describe('parcelas já pagas antes do cadastro', () => {
   it('só conta como dívida o que ainda vai ser cobrado', () => {
     expect(installmentDebt([started], () => '2026-09')).toBe(-600);
     expect(futureInstallmentTotal([started], [], '2026-09-15', CARD)).toBe(600);
+  });
+});
+
+describe('os centavos da divisão', () => {
+  const hundred = plan({ totalAmount: 100, count: 3, firstDebitDate: '2026-10-10' });
+
+  it('ficam na última parcela, e as parcelas somam o que a compra custou', () => {
+    expect([1, 2, 3].map((number) => chargeAmount(hundred, number))).toEqual([33.33, 33.33, 33.34]);
+    expect(plannedCharges([hundred]).map((charge) => charge.amount)).toEqual([33.33, 33.33, 33.34]);
+    expect(installmentDebt([hundred], () => '2026-09')).toBe(-100);
+    expect(advanceTotal(hundred, 3)).toBe(100);
+    expect(advanceTotal(hundred, 1)).toBe(33.34);
+  });
+
+  it('nunca deixam uma parcela sem valor', () => {
+    expect(chargeAmount({ totalAmount: 0.1, count: 12 }, 12)).toBe(0.01);
   });
 });
 

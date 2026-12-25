@@ -159,10 +159,17 @@ async function runAction(action, fallbackUrl) {
       body: JSON.stringify(action.body || {}),
     });
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    await tellOpenApps();
   } catch {
     // Offline, or the link expired: open the app, where the same button is on screen.
     await openApp(fallbackUrl || '/');
   }
+}
+
+/** What was saved from the notification shows on the app's open windows (`useAppReturn`). */
+async function tellOpenApps() {
+  const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+  for (const client of windows) client.postMessage({ type: 'capital:data-changed' });
 }
 
 /**

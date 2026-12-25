@@ -1,7 +1,9 @@
+import { computeProportionalFixed } from './calculations';
 import { round2, sum } from './money';
-import { addDays, daysBetween } from './cards';
+import { addDays, daysBetween, nextChargeDate } from './cards';
+import { chargeAmount } from './installments';
 import { previousMonth } from './date';
-import type { InstallmentPlan, Month, RecurringExpense, RecurringSettings } from './types';
+import type { CreditCard, InstallmentPlan, Month, RecurringExpense, RecurringSettings } from './types';
 
 /**
  * "Contas do mês": the recurring templates seen as a checklist of the month. A template knows the
@@ -116,6 +118,40 @@ export function recurringChecklist(
     pendingTotal: round2(sum(pending.map((status) => status.item.amount))),
     total: round2(sum(items.map((item) => item.amount))),
   };
+}
+
+/**
+ * What launching a bill today would count in this month: all of it, or — split "em parcelas" — its
+ * first instalment, if the card already charges it this month.
+ */
+function countsNow(item: RecurringExpense, today: string, cards: CreditCard[]): number {
+  if (!item.card || !item.installmentCount || item.installmentAccounting !== 'installment') return item.amount;
+  const card = cards.find((one) => one.id === item.cardId);
+  if (card && nextChargeDate(card, today).slice(0, 7) !== today.slice(0, 7)) return 0;
+  return chargeAmount({ totalAmount: item.amount, count: item.installmentCount }, 1);
+}
+
+/**
+ * How much the bills still to launch will take from each category, by its id — the same split the
+ * month's own math does once they are launched: a fixed or unforeseen cost by the % of every
+ * category, a bill of one category from that one, "Reembolso" and "Fora do orçamento" from none.
+ */
+export function pendingBillsByTopic(
+  pending: Pick<RecurringStatus, 'item'>[],
+  topics: { topicId: string; targetPct: number }[],
+  today: string,
+  cards: CreditCard[] = [],
+): Map<string, number> {
+  const totalOf = (matches: (item: RecurringExpense) => boolean) =>
+    sum(pending.filter(({ item }) => matches(item)).map(({ item }) => countsNow(item, today, cards)));
+  const fixed = totalOf((item) => item.categoryKind === 'fixedCost');
+  const unforeseen = totalOf((item) => item.categoryKind === 'unforeseen');
+  return new Map(
+    topics.map(({ topicId, targetPct }) => {
+      const own = totalOf((item) => item.categoryKind === 'topic' && item.topicId === topicId);
+      return [topicId, round2(own + computeProportionalFixed(fixed, unforeseen, targetPct))];
+    }),
+  );
 }
 
 /** "vence hoje", "venceu dia 5", "vence dia 10" — how a pending bill's day reads in the list. */

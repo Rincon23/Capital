@@ -2,18 +2,19 @@
 
 import { ModuleGate } from '@/components/modules/ModuleGate';
 import { useMonthContext } from '@/components/month/MonthContext';
-import { leftoverLabel } from '@/components/month/TopicCard';
+import { TopicStanding } from '@/components/month/TopicCard';
 import { PageHeader } from '@/components/layout/PageHeader';
 import { useSettings } from '@/components/providers/SettingsProvider';
-import { ProgressBar } from '@/components/ui/ProgressBar';
+import { usePendingBills } from '@/lib/hooks/usePendingBills';
+import { isModuleOn } from '@/lib/modules';
 import {
-  computeProgressState,
   expenseDayLabel,
   expenseListDate,
   formatBRL,
   formatMonthLabel,
   formatPct,
   investmentTopicId,
+  pendingBillsByTopic,
 } from '@/lib/budget';
 
 export function CategoryDetailScreen({ topicId }: { topicId: string }) {
@@ -27,6 +28,7 @@ export function CategoryDetailScreen({ topicId }: { topicId: string }) {
 function CategoryDetail({ topicId }: { topicId: string }) {
   const { month, summary, monthData, loading, openExpenseForm } = useMonthContext();
   const { settings } = useSettings();
+  const bills = usePendingBills(month, isModuleOn(settings, 'recurring'), monthData);
 
   if (loading || !summary || !monthData) {
     return <div className="text-muted flex flex-1 items-center justify-center px-4 py-16">Carregando…</div>;
@@ -48,9 +50,6 @@ function CategoryDetail({ topicId }: { topicId: string }) {
 
   // Investimentos: what goes to it is money set aside to invest, not money gone.
   const investing = settings ? investmentTopicId(settings.topics) === topicId : false;
-  const over = topic.remaining < 0;
-  // A category with no limit yet and nothing spent is an empty bar, not a full one.
-  const usedPct = topic.usedPct ?? (topic.spent > 0 ? null : 0);
 
   return (
     <div className="flex flex-1 flex-col gap-4 pb-10">
@@ -65,25 +64,13 @@ function CategoryDetail({ topicId }: { topicId: string }) {
         {topic.description && <p className="text-muted text-sm">{topic.description}</p>}
 
         <div className="border-border bg-card rounded-xl border p-4 shadow-sm">
-          <p className="text-muted text-xs">{leftoverLabel(investing, over)}</p>
-          <p
-            className={`text-2xl leading-tight font-bold tabular-nums ${over ? 'text-danger' : 'text-foreground'}`}
-          >
-            {formatBRL(investing && over ? -topic.remaining : topic.remaining)}
-          </p>
-          <div className="mt-2.5">
-            <ProgressBar
-              usedPct={usedPct}
-              state={computeProgressState(usedPct)}
-              color={over ? undefined : topic.color}
-            />
-          </div>
-          <div className="text-muted mt-2 flex items-baseline justify-between gap-2 text-xs">
-            <span>
-              {investing ? 'Separou para investir' : 'Gastou'} {formatBRL(topic.spent)}
-            </span>
-            <span>Limite {formatBRL(topic.available)}</span>
-          </div>
+          <TopicStanding
+            topic={topic}
+            investing={investing}
+            billsShare={
+              bills ? pendingBillsByTopic(bills.pending, summary.topics, bills.today, bills.cards).get(topicId) : 0
+            }
+          />
         </div>
 
         {!monthData.closed && (

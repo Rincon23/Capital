@@ -72,7 +72,10 @@ export function CardHomeCard() {
   }
 
   return (
-    <HomeCard module="card" href="/cartao">
+    <HomeCard
+      module="card"
+      href={next ? `/cartao?cartao=${encodeURIComponent(next.cardId)}&mes=${next.month}` : '/cartao'}
+    >
       <div className="grid grid-cols-2 gap-2">
         <Stat
           label={

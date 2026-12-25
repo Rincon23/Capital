@@ -6,8 +6,9 @@ import {
   amountToInputValue,
   billDueDate,
   cardBillMonth,
-  currentMonthKey,
+  defaultDateForMonth,
   describeSplit,
+  formatBRL,
   formatMonthName,
   formatWeekdayDayMonth,
   investmentTopicId,
@@ -18,7 +19,6 @@ import {
   resolveSpecialCategoryLabels,
   shiftMonth,
   specialCategoryLabel,
-  todayISO,
   validateExpense,
   type CategoryKind,
   type Expense,
@@ -39,6 +39,7 @@ import { BottomSheet } from '@/components/ui/BottomSheet';
 import { CardPicker } from '@/components/ui/CardPicker';
 import { CategoryPicker } from '@/components/ui/CategoryPicker';
 import { Chip } from '@/components/ui/Chip';
+import { useConfirm } from '@/components/ui/ConfirmSheet';
 import { TagPicker } from '@/components/tags/TagPicker';
 
 /** What happens to a new expense dated in an earlier month, said before it is saved. */
@@ -52,12 +53,6 @@ function lateExpenseNotice(destination: LateExpenseDestination, from: Month): st
   return destination.reachesFrom
     ? `${closed} Como a sobra veio para ${here}, ${here} diminui junto.`
     : `${closed} A sobra de ${there.toLowerCase()} não veio para ${here}, então ${here} não muda.`;
-}
-
-function defaultDateForMonth(month: Month): string {
-  const today = new Date();
-  if (currentMonthKey(today) === month) return todayISO(today);
-  return `${month}-01`;
 }
 
 interface ExpenseFormSheetProps {
@@ -142,6 +137,7 @@ export function ExpenseFormSheet({
   onSave,
   onDelete,
 }: ExpenseFormSheetProps) {
+  const confirm = useConfirm();
   const activeTopics = useMemo(
     () => topics.filter((t) => !t.archived).sort((a, b) => a.order - b.order),
     [topics],
@@ -188,10 +184,10 @@ export function ExpenseFormSheet({
     // The first charge follows the card the form opened on, which is not always the default one.
     const chosen = cards.find((card) => card.id === cardId) ?? defaultCard;
     return {
-      count: String(installmentDraft?.count ?? 10),
+      count: installmentDraft ? String(installmentDraft.count) : '',
       // The bill of the purchase's day, not of today: a purchase typed a few days later still
       // starts on the bill it was made in.
-      firstDebitDate: chosen ? nextChargeDate(chosen, prefill?.date ?? defaultDateForMonth(month)) : todayISO(),
+      firstDebitDate: chosen ? nextChargeDate(chosen, date) : date,
       accounting: (installmentDraft?.accounting ?? 'upfront') as InstallmentAccounting,
     };
   });
@@ -224,6 +220,7 @@ export function ExpenseFormSheet({
   // Splitting is offered on a new card purchase only: an expense that already exists is one
   // line of a month, and turning it into a series would rewrite months it never touched.
   const canSplit = Boolean(onSaveInstallment) && onCard && (allowSplit ?? (!initial && !draft));
+  const split = canSplit && splitting;
   const parsedAmount = parseAmountInput(amount);
   // A date of an earlier month may send the expense there: asked as soon as the date says so.
   const earlierDate =
@@ -354,6 +351,14 @@ export function ExpenseFormSheet({
 
   async function handleDelete() {
     if (!initial || !onDelete) return;
+    const confirmed = await confirm({
+      title: `Excluir ${initial.description || categoryLabel}?`,
+      message: `${formatBRL(initial.amount)} sai de ${formatMonthName(month).toLowerCase()}.`,
+      confirmLabel: 'Excluir',
+      cancelLabel: 'Manter',
+      destructive: true,
+    });
+    if (!confirmed) return;
     setSaving(true);
     try {
       await onDelete(initial.id);
@@ -474,11 +479,12 @@ export function ExpenseFormSheet({
               }}
               className="border-border bg-background text-foreground focus:ring-primary min-h-[44px] rounded-lg border px-3 py-2 text-base outline-none focus:ring-2"
             />
-            {!date.startsWith(month) && (
+            {/* Split "em parcelas", each one counts in the month it falls: the options below say it. */}
+            {validDate && !date.startsWith(month) && !(split && installment.accounting === 'installment') && (
               <span className="text-warning text-xs">
-                {destination && !(canSplit && splitting)
+                {destination && !split
                   ? lateExpenseNotice(destination, month)
-                  : `Essa data está fora de ${month}. Tudo bem, é só um aviso.`}
+                  : otherMonthNotice(month, date, split)}
               </span>
             )}
           </label>
@@ -565,6 +571,16 @@ export function ExpenseFormSheet({
       </form>
     </BottomSheet>
   );
+}
+
+/** "Conta em dezembro, mesmo com data de novembro." (with the years, when they are not the same) */
+function otherMonthNotice(month: Month, date: string, upfrontPlan: boolean): string {
+  const there = date.slice(0, 7);
+  const name = (one: Month) =>
+    formatMonthName(one).toLowerCase() + (month.slice(0, 4) === there.slice(0, 4) ? '' : ` de ${one.slice(0, 4)}`);
+  // The whole of a purchase counted "no mês da compra" lands in the month of its date.
+  if (upfrontPlan) return `A compra inteira conta em ${name(there)}, o mês da data.`;
+  return `Conta em ${name(month)}, mesmo com data de ${name(there)}.`;
 }
 
 function monthsApart(a: Month, b: Month): number {

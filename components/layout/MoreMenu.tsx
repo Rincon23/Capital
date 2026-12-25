@@ -153,7 +153,7 @@ function GridSection({ items, onNavigate }: SectionProps) {
         const content = (
           <>
             <ItemIcon item={item} size="lg" />
-            <span className="text-foreground line-clamp-2 w-full text-center text-xs leading-tight font-medium">
+            <span className="text-foreground line-clamp-2 w-full text-center break-words hyphens-auto text-xs leading-tight font-medium">
               {item.label}
             </span>
             <span className="sr-only">
@@ -162,7 +162,7 @@ function GridSection({ items, onNavigate }: SectionProps) {
           </>
         );
         const className =
-          'border-border bg-card hover:border-primary/40 flex min-h-[104px] w-full flex-col items-center justify-center gap-2 rounded-2xl border px-2 py-3 shadow-sm transition active:scale-[0.97]';
+          'border-border bg-card hover:border-primary/40 flex min-h-[104px] w-full flex-col items-center justify-center gap-2 rounded-2xl border px-0.5 py-3 shadow-sm transition active:scale-[0.97]';
         return (
           <li key={item.key} className="min-w-0">
             {item.href ? (

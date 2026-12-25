@@ -33,6 +33,18 @@ export function nextMonth(month: Month): Month {
   return shiftMonth(month, 1);
 }
 
+/**
+ * The day a new entry of `month` starts on: today in today's month; the last day of a month already
+ * over (what was forgotten is usually recent) and the first of one still to come.
+ */
+export function defaultDateForMonth(month: Month, now: Date = new Date()): string {
+  const current = currentMonthKey(now);
+  if (month === current) return todayISO(now);
+  if (month > current) return `${month}-01`;
+  const [year, monthNum] = month.split('-').map(Number);
+  return `${month}-${new Date(Date.UTC(year, monthNum, 0)).getUTCDate()}`;
+}
+
 const MONTH_LABELS = [
   'Janeiro',
   'Fevereiro',

@@ -27,7 +27,7 @@ import { banksRepository, walletRepository } from '@/lib/storage';
 import { toStorageErrorMessage } from '@/lib/storage/errors';
 import { useAuth } from '@/components/providers/AuthProvider';
 import { useSettings } from '@/components/providers/SettingsProvider';
-import { AmountInput } from '@/components/ui/AmountInput';
+import { AmountInput, selectOnFocus } from '@/components/ui/AmountInput';
 import { BottomSheet } from '@/components/ui/BottomSheet';
 import { Chip } from '@/components/ui/Chip';
 import { useConfirm } from '@/components/ui/ConfirmSheet';
@@ -781,6 +781,7 @@ function AssetSheet({
                 <input
                   type="text"
                   inputMode="decimal"
+                  onFocus={selectOnFocus}
                   value={quotas}
                   onChange={(event) => setQuotas(event.target.value)}
                   placeholder="0"
@@ -907,6 +908,7 @@ function TradeSheet({
           <input
             type="text"
             inputMode="decimal"
+            onFocus={selectOnFocus}
             value={quotas}
             onChange={(e) => setQuotas(e.target.value)}
             autoFocus
@@ -1144,6 +1146,7 @@ function BucketFormSheet({
           <input
             type="text"
             inputMode="decimal"
+            onFocus={selectOnFocus}
             value={quotas}
             onChange={(e) => setQuotas(e.target.value)}
             className={inputClass}

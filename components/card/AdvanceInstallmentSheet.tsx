@@ -17,7 +17,7 @@ import {
   remainingInstallments,
   type InstallmentPlan,
 } from '@/lib/budget';
-import { AmountInput } from '@/components/ui/AmountInput';
+import { AmountInput, selectOnFocus } from '@/components/ui/AmountInput';
 import { BottomSheet } from '@/components/ui/BottomSheet';
 import { Chip } from '@/components/ui/Chip';
 
@@ -100,6 +100,7 @@ export function AdvanceInstallmentSheet({
           Quantas parcelas você adiantou
           <input
             type="number"
+            onFocus={selectOnFocus}
             inputMode="numeric"
             min={1}
             max={Math.max(1, available)}

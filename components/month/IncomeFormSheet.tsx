@@ -5,9 +5,10 @@ import {
   INCOME_ONE_TOPIC_ADVICE,
   INCOME_ONE_TOPIC_EXPLANATION,
   amountToInputValue,
-  currentMonthKey,
+  defaultDateForMonth,
+  formatBRL,
+  formatMonthName,
   parseAmountInput,
-  todayISO,
   validatePositiveAmount,
   type Income,
   type Month,
@@ -16,13 +17,8 @@ import {
 import { AmountInput } from '@/components/ui/AmountInput';
 import { BottomSheet } from '@/components/ui/BottomSheet';
 import { Chip } from '@/components/ui/Chip';
+import { useConfirm } from '@/components/ui/ConfirmSheet';
 import { TagPicker } from '@/components/tags/TagPicker';
-
-function defaultDateForMonth(month: Month): string {
-  const today = new Date();
-  if (currentMonthKey(today) === month) return todayISO(today);
-  return `${month}-01`;
-}
 
 interface IncomeFormSheetProps {
   month: Month;
@@ -53,6 +49,7 @@ export function IncomeFormSheet({
   onSave,
   onDelete,
 }: IncomeFormSheetProps) {
+  const confirm = useConfirm();
   const [amount, setAmount] = useState(initial ? amountToInputValue(initial.amount) : '');
   const [source, setSource] = useState(initial?.source ?? '');
   const [date, setDate] = useState(initial?.date ?? defaultDateForMonth(month));
@@ -118,6 +115,14 @@ export function IncomeFormSheet({
 
   async function handleDelete() {
     if (!initial || !onDelete) return;
+    const confirmed = await confirm({
+      title: `Excluir ${initial.source}?`,
+      message: `${formatBRL(initial.amount)} sai da renda de ${formatMonthName(month).toLowerCase()}.`,
+      confirmLabel: 'Excluir',
+      cancelLabel: 'Manter',
+      destructive: true,
+    });
+    if (!confirmed) return;
     setSaving(true);
     try {
       await onDelete(initial.id);

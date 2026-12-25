@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   DEFAULT_RECURRING_SETTINGS,
   launchesFromPlans,
+  pendingBillsByTopic,
   recurringChecklist,
   recurringDueDate,
   recurringDueLabel,
@@ -26,6 +27,43 @@ describe('dia do vencimento', () => {
     expect(recurringDueDate('2026-02', 31)).toBe('2026-02-28');
     expect(recurringDueDate('2028-02', 30)).toBe('2028-02-29');
     expect(recurringDueDate('2026-04', 31)).toBe('2026-04-30');
+  });
+});
+
+describe('o que as contas que faltam vão tirar de cada categoria', () => {
+  const topics = [
+    { topicId: 'prazeres', targetPct: 0.2 },
+    { topicId: 'metas', targetPct: 0.8 },
+  ];
+  const of = (...items: RecurringExpense[]) =>
+    Object.fromEntries(pendingBillsByTopic(items.map((item) => ({ item })), topics, '2026-12-24'));
+
+  it('divide custo fixo e imprevisto pela %, e tira a conta de uma categoria só dela', () => {
+    expect(
+      of(
+        bill('Aluguel', 1000),
+        { ...bill('Dentista', 100), categoryKind: 'unforeseen' },
+        { ...bill('Streaming', 40), categoryKind: 'topic', topicId: 'prazeres' },
+      ),
+    ).toEqual({ prazeres: 260, metas: 880 });
+  });
+
+  it('Reembolso e Fora do orçamento não tiram de nenhuma', () => {
+    expect(
+      of({ ...bill('Plano da mãe', 90), categoryKind: 'reimbursable' }, { ...bill('Outro', 50), categoryKind: 'uncounted' }),
+    ).toEqual({ prazeres: 0, metas: 0 });
+  });
+
+  it('uma conta em parcelas tira só a parcela; contando tudo no mês, tira tudo', () => {
+    const split: RecurringExpense = {
+      ...bill('Seguro', 1200),
+      categoryKind: 'topic',
+      topicId: 'metas',
+      card: true,
+      installmentCount: 12,
+    };
+    expect(of({ ...split, installmentAccounting: 'installment' })).toEqual({ prazeres: 0, metas: 100 });
+    expect(of({ ...split, installmentAccounting: 'upfront' })).toEqual({ prazeres: 0, metas: 1200 });
   });
 });
 

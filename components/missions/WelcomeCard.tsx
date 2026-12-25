@@ -9,7 +9,7 @@ import { useMissionAction } from './useMissionAction';
 
 /**
  * The first access: no choices to make (every module is already there), just the idea of the app
- * in one line — using it is XP — and the first missions. "Começar" takes the person to the first.
+ * in one line — how much can still be spent — and the first missions, whose XP grows the tree. "Começar" takes the person to the first.
  */
 export function WelcomeCard({ status, onClose }: { status: MissionsStatus; onClose: () => void }) {
   const { user } = useAuth();
@@ -23,7 +23,12 @@ export function WelcomeCard({ status, onClose }: { status: MissionsStatus; onClo
         <span className="bg-series-3/15 text-series-3 motion-safe:animate-level-up flex h-20 w-20 items-center justify-center rounded-full">
           <LevelIcon level={1} className="h-10 w-10" />
         </span>
-        <p className="text-foreground text-base font-semibold">Usar o app vale XP e faz sua árvore crescer.</p>
+        <div className="flex flex-col gap-1">
+          <p className="text-foreground text-base font-semibold">
+            Saiba quanto ainda dá para gastar em cada categoria.
+          </p>
+          <p className="text-muted text-sm">Usar o app vale XP e faz sua árvore crescer.</p>
+        </div>
         {first.length > 0 && (
           <ul className="border-border divide-border w-full divide-y rounded-xl border text-left text-sm">
             {first.map((mission) => (

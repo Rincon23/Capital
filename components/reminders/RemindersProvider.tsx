@@ -6,9 +6,11 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from 'react';
+import { useAppReturn } from '@/lib/hooks/useAppReturn';
 import { remindersRepository, type RemindersSnapshot } from '@/lib/storage';
 import { toStorageErrorMessage } from '@/lib/storage/errors';
 
@@ -29,7 +31,11 @@ export function RemindersProvider({ children }: { children: ReactNode }) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
+  // Counts the reads that show themselves: a silent one that ends after a newer one is dropped.
+  const reads = useRef(0);
+
   const refresh = useCallback(async () => {
+    reads.current += 1;
     setLoading(true);
     setError(null);
     try {
@@ -45,6 +51,16 @@ export function RemindersProvider({ children }: { children: ReactNode }) {
     // eslint-disable-next-line react-hooks/set-state-in-effect
     void refresh();
   }, [refresh]);
+
+  useAppReturn(() => {
+    const turn = reads.current;
+    remindersRepository
+      .getSnapshot()
+      .then((next) => {
+        if (turn === reads.current) setSnapshot(next);
+      })
+      .catch(() => undefined);
+  });
 
   const run = useCallback(
     async (action: () => Promise<void>) => {

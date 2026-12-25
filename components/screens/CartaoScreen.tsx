@@ -51,6 +51,7 @@ import {
   type TopicConfig,
 } from '@/lib/budget';
 import { formatAgo, type BankBillCheck, type BankCardDebt, type BillMissing } from '@/lib/banks';
+import { useAppReturn } from '@/lib/hooks/useAppReturn';
 import { isModuleOn, mayUseModule } from '@/lib/modules';
 import { banksRepository, budgetRepository, walletRepository } from '@/lib/storage';
 import { AdvanceInstallmentSheet } from '@/components/card/AdvanceInstallmentSheet';
@@ -87,10 +88,16 @@ const TABS: { key: CardTab; label: string }[] = [
 const INPUT =
   'border-border bg-background text-foreground focus:ring-primary min-h-[44px] rounded-lg border px-3 py-2 text-base outline-none focus:ring-2';
 
-export function CartaoScreen({ initialTab }: { initialTab?: CardTab }) {
+/** The bill the screen opens on (the one the Início card shows), instead of the default card's. */
+export interface InitialBill {
+  cardId: string;
+  month: Month;
+}
+
+export function CartaoScreen({ initialTab, initialBill }: { initialTab?: CardTab; initialBill?: InitialBill }) {
   return (
     <ModuleGate module="card">
-      <Cartao initialTab={initialTab} />
+      <Cartao initialTab={initialTab} initialBill={initialBill} />
     </ModuleGate>
   );
 }
@@ -99,7 +106,7 @@ export function CartaoScreen({ initialTab }: { initialTab?: CardTab }) {
  * The card, all of it, the way a bank app shows it: the bill of one card at a time (named by the
  * month it is due), what is already committed in the months ahead, and the cards themselves.
  */
-function Cartao({ initialTab }: { initialTab?: CardTab }) {
+function Cartao({ initialTab, initialBill }: { initialTab?: CardTab; initialBill?: InitialBill }) {
   const backHref = useHomeHref();
   const { settings } = useSettings();
   const { snapshot, loading, error, refresh } = useWallet();
@@ -107,9 +114,9 @@ function Cartao({ initialTab }: { initialTab?: CardTab }) {
   const { showToast } = useToast();
   const [tab, setTab] = useState<CardTab>(initialTab ?? 'fatura');
   /** The bill's month (the month it is due); null: the open bill of the card on the screen. */
-  const [month, setMonth] = useState<Month | null>(null);
+  const [month, setMonth] = useState<Month | null>(initialBill?.month ?? null);
   /** The card whose bill is on the screen; null: the default one. */
-  const [selected, setSelected] = useState<string | null>(null);
+  const [selected, setSelected] = useState<string | null>(initialBill?.cardId ?? null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [version, setVersion] = useState(0);
 
@@ -117,6 +124,9 @@ function Cartao({ initialTab }: { initialTab?: CardTab }) {
     // eslint-disable-next-line react-hooks/set-state-in-effect
     if (initialTab) setTab(initialTab);
   }, [initialTab]);
+
+  // The lines of the bill are read apart from the wallet, which reads itself again on its own.
+  useAppReturn(() => setVersion((current) => current + 1));
 
   const reload = useCallback(async () => {
     await Promise.all([refresh(), refreshCards()]);
@@ -491,7 +501,6 @@ function BillTab({
                         {line.installmentId &&
                           line.installmentCount &&
                           ` · parcela ${line.installmentNumber}/${line.installmentCount}`}
-                        {line.virtual && ' · ainda não lançada'}
                         {line.expense?.billMonth && ' · trocada de fatura'}
                       </span>
                     </span>
@@ -823,7 +832,7 @@ function BankBillBlock({
   );
 }
 
-/** "Fatura paga" (or "Marcar como não paga"): the one thing a bill asks of the person. */
+/** "Marcar como paga" (or "Marcar como não paga"): the one thing a bill asks of the person. */
 function BillPayButton({ bill, onChanged }: { bill: CardBill; onChanged: () => Promise<void> }) {
   const confirm = useConfirm();
   const { showToast } = useToast();
@@ -844,14 +853,14 @@ function BillPayButton({ bill, onChanged }: { bill: CardBill; onChanged: () => P
 
   async function handlePay() {
     const confirmed = await confirm({
-      title: 'Fatura paga',
+      title: 'Marcar como paga?',
       message: (
         <>
           <strong>{bill.cardName}</strong> (fatura de {formatMonthName(bill.month).toLowerCase()}),{' '}
           {formatBRL(bill.total)}: sai da dívida{isUnassignedCard(bill.cardId) ? '.' : ' e os avisos param.'}
         </>
       ),
-      confirmLabel: 'Fatura paga',
+      confirmLabel: 'Marcar como paga',
       cancelLabel: 'Ainda não',
     });
     if (!confirmed) return;
@@ -889,7 +898,7 @@ function BillPayButton({ bill, onChanged }: { bill: CardBill; onChanged: () => P
       className="bg-primary text-primary-foreground min-h-[44px] rounded-lg px-4 text-sm font-semibold disabled:opacity-50"
       data-tour="cartao-pagar"
     >
-      Fatura paga
+      Marcar como paga
     </button>
   );
 }

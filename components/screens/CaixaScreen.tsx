@@ -23,7 +23,7 @@ import { isModuleOn } from '@/lib/modules';
 import { walletRepository } from '@/lib/storage';
 import { useSettings } from '@/components/providers/SettingsProvider';
 import { PageHeader } from '@/components/layout/PageHeader';
-import { AmountInput } from '@/components/ui/AmountInput';
+import { AmountField, AmountInput, selectOnFocus } from '@/components/ui/AmountInput';
 import { BottomSheet } from '@/components/ui/BottomSheet';
 import { CategoryPicker, type CategoryValue } from '@/components/ui/CategoryPicker';
 import { InfoTip } from '@/components/ui/InfoTip';
@@ -329,7 +329,7 @@ function Caixa({ initialTab }: { initialTab?: ReserveTab }) {
 
       {configuring && (
         <ModuleSettingsSheet module="cash" onClose={() => setConfiguring(false)}>
-          <CashSettingsForm settings={snapshot.cash.settings} />
+          <CashSettingsForm settings={snapshot.cash.settings} onSaved={() => setConfiguring(false)} />
         </ModuleSettingsSheet>
       )}
 
@@ -543,6 +543,7 @@ function ReservePlanSheet({
           Em quantos meses
           <input
             type="number"
+            onFocus={selectOnFocus}
             inputMode="numeric"
             min={1}
             max={120}
@@ -700,7 +701,7 @@ interface CostDraft {
  * The target: the "no income" monthly costs and how many months to cover. Where the reserve is
  * kept is not here any more: it is the list "Onde está a sua reserva", on the Emergência tab.
  */
-function CashSettingsForm({ settings }: { settings: CashSettings }) {
+function CashSettingsForm({ settings, onSaved }: { settings: CashSettings; onSaved: () => void }) {
   const { run } = useWallet();
   const { showToast } = useToast();
   const [costs, setCosts] = useState<CostDraft[]>(() =>
@@ -727,6 +728,7 @@ function CashSettingsForm({ settings }: { settings: CashSettings }) {
           reserveMultiplier: Math.max(1, Number.parseInt(multiplier, 10) || 6),
         }),
       );
+      onSaved();
       showToast('Configurações salvas.');
     } catch {
       showToast('Não foi possível salvar. Tente de novo.', 'error');
@@ -751,13 +753,10 @@ function CashSettingsForm({ settings }: { settings: CashSettings }) {
                 aria-label={`Descrição do custo ${index + 1}`}
                 className="border-border bg-background text-foreground focus:ring-primary min-h-[44px] w-0 min-w-0 flex-1 rounded-md border px-3 outline-none focus:ring-2"
               />
-              <input
-                type="text"
-                inputMode="decimal"
+              <AmountField
                 value={cost.amount}
-                onChange={(e) => updateCost(index, { amount: e.target.value })}
-                placeholder="0,00"
-                aria-label={`Valor do custo ${index + 1}`}
+                onChange={(amount) => updateCost(index, { amount })}
+                ariaLabel={`Valor do custo ${index + 1}`}
                 className="border-border bg-background text-foreground focus:ring-primary min-h-[44px] w-24 shrink-0 rounded-md border px-3 text-right outline-none focus:ring-2"
               />
               <button
@@ -783,6 +782,7 @@ function CashSettingsForm({ settings }: { settings: CashSettings }) {
           Meses de reserva
           <input
             type="number"
+            onFocus={selectOnFocus}
             inputMode="numeric"
             min={1}
             max={60}

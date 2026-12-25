@@ -11,6 +11,7 @@ import {
   type TopicConfig,
 } from '@/lib/budget';
 import { budgetRepository, closeMonthsBefore, fetchMonthsToClose } from '@/lib/storage';
+import { useAppReturn } from './useAppReturn';
 
 export interface MonthsToClose {
   /** The latest month still open, with what was left in each category. */
@@ -54,6 +55,12 @@ export function useMonthsToClose(month: Month, currentTopics?: TopicConfig[]): M
       stale = true;
     };
   }, [load]);
+
+  useAppReturn(() => {
+    load()
+      .then(setChain)
+      .catch(() => undefined);
+  });
 
   const open = chain.filter((data) => !data.closed);
   const latest = open.at(-1);

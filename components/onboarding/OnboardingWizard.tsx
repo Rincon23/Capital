@@ -68,6 +68,8 @@ export function OnboardingWizard({
     const stored = getUnforeseenEstimate();
     return stored ? amountToInputValue(stored) : '';
   });
+  /** Only what the person typed is their estimate; what the month already had is not. */
+  const [estimated, setEstimated] = useState(false);
   const [topics, setTopics] = useState<TopicConfig[]>(() => settings.topics.map(normalizeTopic));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -87,6 +89,12 @@ export function OnboardingWizard({
         data.expenses.filter((e) => e.categoryKind === 'fixedCost').map((e) => e.amount),
       );
       if (fixedTotal > 0) setFixedCosts(amountToInputValue(fixedTotal));
+      // The month never ends with less than what already happened: the estimate counts while it is
+      // the larger of the two.
+      const unforeseenTotal = sum(
+        data.expenses.filter((e) => e.categoryKind === 'unforeseen').map((e) => e.amount),
+      );
+      if (unforeseenTotal > (getUnforeseenEstimate() ?? 0)) setUnforeseen(amountToInputValue(unforeseenTotal));
     });
     return () => {
       active = false;
@@ -129,7 +137,7 @@ export function OnboardingWizard({
       }
 
       const parsedUnforeseen = parseAmountInput(unforeseen);
-      if (parsedUnforeseen > 0) setUnforeseenEstimate(parsedUnforeseen);
+      if (estimated && parsedUnforeseen > 0) setUnforeseenEstimate(parsedUnforeseen);
 
       // Finishing is the mission, even keeping the % as they were; skipping is not.
       visit('setup-categories');
@@ -218,7 +226,15 @@ export function OnboardingWizard({
           title="E com imprevistos, em média?"
           subtitle="Consulta, conserto, óculos. Ex.: R$ 200,00."
         />
-        <AmountInput value={unforeseen} onChange={setUnforeseen} autoFocus label="Imprevistos por mês" />
+        <AmountInput
+          value={unforeseen}
+          onChange={(value) => {
+            setEstimated(true);
+            setUnforeseen(value);
+          }}
+          autoFocus
+          label="Imprevistos por mês"
+        />
         <EstimateNote />
       </OnboardingScreen>
     );

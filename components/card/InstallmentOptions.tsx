@@ -7,6 +7,7 @@ import {
   type InstallmentAccounting,
   type Month,
 } from '@/lib/budget';
+import { selectOnFocus } from '@/components/ui/AmountInput';
 
 const INPUT =
   'border-border bg-background text-foreground focus:ring-primary min-h-[44px] rounded-lg border px-3 py-2 text-base outline-none focus:ring-2';
@@ -108,10 +109,12 @@ export function InstallmentOptions({
           Em quantas vezes
           <input
             type="number"
+            onFocus={selectOnFocus}
             inputMode="numeric"
             min={2}
             max={MAX_INSTALLMENTS}
             value={value.count}
+            placeholder="Ex.: 10"
             onChange={(event) => onChange({ ...value, count: event.target.value })}
             className={INPUT}
           />

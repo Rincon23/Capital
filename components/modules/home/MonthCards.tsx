@@ -15,6 +15,7 @@ import { useMonthsToClose } from '@/lib/hooks/useMonthsToClose';
 import { usePendingReimbursables } from '@/lib/hooks/usePendingReimbursables';
 import { ClosePastMonths } from '@/components/month/ClosePastMonths';
 import { useMonthContext } from '@/components/month/MonthContext';
+import { leftoverLabel } from '@/components/month/TopicCard';
 import { useSettings } from '@/components/providers/SettingsProvider';
 import { ProgressBar } from '@/components/ui/ProgressBar';
 import { CardNote, HomeCard, HomeTile, Skeleton, Stat } from './HomeCard';
@@ -103,7 +104,7 @@ export function ExpensesHomeCard() {
 }
 
 /**
- * Categorias: a thin bar and what is left for each category. No total of all of them
+ * Categorias: how each category stands, in words, over a thin bar. No total of all of them
  * together — it read as if the whole sum could go to anything (the owner asked it out). With any
  * month before this one still open, the buttons that close it at its foot.
  */
@@ -111,6 +112,7 @@ export function BudgetHomeCard() {
   const { month, summary, error } = useMonthContext();
   const { settings } = useSettings();
   const toClose = useMonthsToClose(month, settings?.topics);
+  const investing = settings ? investmentTopicId(settings.topics) : undefined;
 
   return (
     <HomeCard
@@ -125,27 +127,30 @@ export function BudgetHomeCard() {
           {!summary ? (
             <Skeleton className="h-2 w-full" />
           ) : (
-            <ul className="flex flex-col gap-2">
-              {/* What the number at the end of each line is: what is left in that category. */}
-              <li className="text-muted -mb-1 flex justify-end text-[11px]">Sobra</li>
-              {summary.topics.map((topic) => (
-                <li key={topic.topicId} className="flex items-center gap-3 text-xs">
-                  <span className="text-muted w-24 shrink-0 truncate">{topic.name}</span>
-                  <span className="min-w-0 flex-1">
+            <ul className="flex flex-col gap-3">
+              {summary.topics.map((topic) => {
+                const over = topic.remaining < 0;
+                // A category with no limit yet and nothing spent is an empty bar, not a full one.
+                const usedPct = topic.usedPct ?? (topic.spent > 0 ? null : 0);
+                return (
+                  <li key={topic.topicId} className="flex flex-col gap-1.5">
+                    <span className="flex items-baseline justify-between gap-2 text-sm">
+                      <span className="text-foreground min-w-0 truncate">{topic.name}</span>
+                      <span className={`shrink-0 tabular-nums ${over ? 'text-danger' : 'text-foreground'}`}>
+                        <span className={`text-xs ${over ? '' : 'text-muted'}`}>
+                          {leftoverLabel(topic.topicId === investing, over)}
+                        </span>{' '}
+                        <span className="font-medium">{formatBRL(Math.abs(topic.remaining))}</span>
+                      </span>
+                    </span>
                     <ProgressBar
-                      // A category with no limit yet and nothing spent is an empty bar, not a full one.
-                      usedPct={topic.usedPct ?? (topic.spent > 0 ? null : 0)}
-                      state={computeProgressState(topic.usedPct ?? (topic.spent > 0 ? null : 0))}
-                      color={topic.remaining < 0 ? undefined : topic.color}
+                      usedPct={usedPct}
+                      state={computeProgressState(usedPct)}
+                      color={over ? undefined : topic.color}
                     />
-                  </span>
-                  <span
-                    className={`w-20 shrink-0 text-right tabular-nums ${topic.remaining < 0 ? 'text-danger' : 'text-foreground'}`}
-                  >
-                    {formatBRL(topic.remaining)}
-                  </span>
-                </li>
-              ))}
+                  </li>
+                );
+              })}
             </ul>
           )}
         </>

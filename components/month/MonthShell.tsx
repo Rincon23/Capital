@@ -5,13 +5,16 @@ import {
   computeMonthSummary,
   currentMonthKey,
   expenseFeedback,
+  formatBRL,
   formatMonthName,
+  installmentAmount,
   investmentTopicId,
   resolveSpecialCategoryLabels,
   withCurrentTopicDisplay,
   type CategoryKind,
   type Expense,
   type Income,
+  type InstallmentPlan,
   type Month,
 } from '@/lib/budget';
 import { useMonthData } from '@/lib/hooks/useMonthData';
@@ -184,6 +187,25 @@ export function MonthShell({ month, children }: { month: Month; children: ReactN
     });
   }
 
+  /** The toast of a new purchase in instalments: what was saved, where it counted, "Desfazer". */
+  function announceInstallment(plan: InstallmentPlan) {
+    const bought = (plan.purchaseDate ?? plan.firstDebitDate).slice(0, 7);
+    const saved = `Compra em ${plan.count}× de ${formatBRL(installmentAmount(plan))} salva.`;
+    const elsewhere = plan.accounting === 'upfront' && bought !== month;
+    showToast(elsewhere ? `${saved} Contou em ${formatMonthName(bought).toLowerCase()}.` : saved, 'success', {
+      action: {
+        label: 'Desfazer',
+        onClick: () => {
+          void walletRepository
+            .deleteInstallment(plan.id)
+            .then(() => monthData.refresh())
+            .then(() => showToast('Compra desfeita.', 'info'))
+            .catch(() => showToast('Não foi possível desfazer. Tente de novo.', 'error'));
+        },
+      },
+    });
+  }
+
   return (
     <MonthContext.Provider
       value={{
@@ -242,6 +264,7 @@ export function MonthShell({ month, children }: { month: Month; children: ReactN
               ? async (plan) => {
                   await walletRepository.saveInstallment(plan);
                   await monthData.refresh();
+                  announceInstallment(plan);
                 }
               : undefined
           }

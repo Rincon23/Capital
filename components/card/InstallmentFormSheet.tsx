@@ -18,11 +18,13 @@ import {
   type SpecialCategoryLabels,
   type TopicConfig,
 } from '@/lib/budget';
-import { AmountInput } from '@/components/ui/AmountInput';
+import { AmountInput, selectOnFocus } from '@/components/ui/AmountInput';
 import { TagPicker } from '@/components/tags/TagPicker';
 import { BottomSheet } from '@/components/ui/BottomSheet';
+import { useCards } from '@/components/cards/CardsProvider';
 import { CardPicker } from '@/components/ui/CardPicker';
 import { CategoryPicker, type CategoryValue } from '@/components/ui/CategoryPicker';
+import { useConfirm } from '@/components/ui/ConfirmSheet';
 import { ClosedMonthsNotice, closedMonthsOf } from './ClosedMonthsNotice';
 import { InstallmentOptions, MAX_INSTALLMENTS } from './InstallmentOptions';
 
@@ -52,7 +54,7 @@ export function InstallmentFormSheet({
   topics,
   specialCategories,
   showReimbursable,
-  cards,
+  cards: given,
   closedMonths,
   today = todayISO(),
   onClose,
@@ -77,6 +79,10 @@ export function InstallmentFormSheet({
   onSave: (plan: InstallmentPlan) => Promise<void>;
   onDelete?: (plan: InstallmentPlan) => Promise<void>;
 }) {
+  const confirm = useConfirm();
+  // With none yet, one registered from the card question itself reaches the form this way.
+  const { cards: registered } = useCards();
+  const cards = given.length > 0 ? given : registered;
   const labels = resolveSpecialCategoryLabels(specialCategories);
   const activeTopics = topics.filter((t) => !t.archived).sort((a, b) => a.order - b.order);
   const defaultCard = cards.find((card) => card.isDefault) ?? cards[0];
@@ -94,13 +100,22 @@ export function InstallmentFormSheet({
     topicId: prefill ? prefill.topicId : activeTopics[0]?.id,
   });
   const [installment, setInstallment] = useState({
-    count: String(prefill?.count ?? 10),
+    count: prefill?.count ? String(prefill.count) : '',
     // The bill of the purchase's day on that card (see `nextChargeDate`).
     firstDebitDate:
       prefill?.firstDebitDate ??
       (defaultCard ? nextChargeDate(defaultCard, prefill?.purchaseDate ?? today) : today),
     accounting: (prefill?.accounting ?? 'upfront') as InstallmentAccounting,
   });
+  /**
+   * Whether the first charge follows the day and the card. In a purchase already registered, only
+   * while it is still the one they gave: one the person typed, or on an older bill, stays.
+   */
+  const [followsDay, setFollowsDay] = useState(
+    () =>
+      !plan ||
+      (!plan.billOffset && plan.firstDebitDate === chargeFor(plan.purchaseDate ?? plan.firstDebitDate, plan.cardId)),
+  );
   const [tagIds, setTagIds] = useState<string[]>(prefill?.tagIds ?? []);
   const [pastMode, setPastMode] = useState<PastMode>('skip');
   const [paid, setPaid] = useState(String(plan?.paidCount ?? ''));
@@ -110,14 +125,15 @@ export function InstallmentFormSheet({
   const [closed, setClosed] = useState<Month[] | null>(null);
   const [saving, setSaving] = useState(false);
 
-  /**
-   * A new purchase: changing its day or card moves the first charge to the bill they give. One
-   * already registered keeps the charges it has (the person changes them in "Primeira cobrança").
-   */
-  function followCharge(day: string, card: string | undefined) {
-    if (plan || !/^\d{4}-\d{2}-\d{2}$/.test(day)) return;
+  /** The first charge the day and the card give: the bill of that day (see `nextChargeDate`). */
+  function chargeFor(day: string, card: string | undefined): string {
     const chosen = card ? cards.find((item) => item.id === card) : undefined;
-    setInstallment((current) => ({ ...current, firstDebitDate: chosen ? nextChargeDate(chosen, day) : day }));
+    return chosen ? nextChargeDate(chosen, day) : day;
+  }
+
+  function followCharge(day: string, card: string | undefined) {
+    if (!followsDay || !/^\d{4}-\d{2}-\d{2}$/.test(day)) return;
+    setInstallment((current) => ({ ...current, firstDebitDate: chargeFor(day, card) }));
   }
 
   const parsedTotal = parseAmountInput(total);
@@ -129,7 +145,9 @@ export function InstallmentFormSheet({
     ? installmentDueDates({ firstDebitDate: installment.firstDebitDate, count }).filter((due) => due <= today)
         .length
     : 0;
-  const startedInThePast = alreadyFell > 0;
+  // A purchase already registered without "parcelas já pagas" launched every charge itself: the ones
+  // that fell are lines of their months, and asking again would take them out of those months.
+  const startedInThePast = alreadyFell > 0 && (!plan || (plan.paidCount ?? 0) > 0);
   const typedPaid = paid.trim() === '' ? alreadyFell : Number.parseInt(paid, 10);
   const paidCount =
     startedInThePast && pastMode === 'skip' ? Math.min(Math.max(0, typedPaid || 0), count) : 0;
@@ -206,6 +224,14 @@ export function InstallmentFormSheet({
       setClosed(blocked);
       return;
     }
+    const confirmed = await confirm({
+      title: `Excluir ${plan.name}?`,
+      message: `Apaga as ${plan.count} parcelas, em todos os meses.`,
+      confirmLabel: 'Excluir',
+      cancelLabel: 'Manter',
+      destructive: true,
+    });
+    if (!confirmed) return;
     setSaving(true);
     setClosed(null);
     try {
@@ -269,7 +295,10 @@ export function InstallmentFormSheet({
 
         <InstallmentOptions
           value={installment}
-          onChange={setInstallment}
+          onChange={(next) => {
+            if (plan && next.firstDebitDate !== installment.firstDebitDate) setFollowsDay(false);
+            setInstallment(next);
+          }}
           totalAmount={parsedTotal}
           categoryLabel={categoryLabel}
           purchaseMonth={(purchaseDate || today).slice(0, 7)}
@@ -436,6 +465,7 @@ function PastChargesSection({
           Parcelas já pagas
           <input
             type="number"
+            onFocus={selectOnFocus}
             inputMode="numeric"
             min={0}
             max={Math.max(0, count - 1)}

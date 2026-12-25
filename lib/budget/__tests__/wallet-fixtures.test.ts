@@ -108,8 +108,9 @@ describe('parcelados da planilha em 15/09/2026 (fixtures da spec §9)', () => {
     ]);
   });
 
-  it('fecha a dívida dos parcelados em −3.093,20', () => {
-    expectMoney(installmentDebt(PLANS, () => MONTH), -3093.2);
+  it('fecha a dívida dos parcelados em −3.093,10', () => {
+    // A planilha somava 87,236 por parcela (−3.093,20); na fatura são 87,24 e a última, 87,20.
+    expectMoney(installmentDebt(PLANS, () => MONTH), -3093.1);
   });
 
   it('não conta a parcela da competência corrente: ela já está na fatura do mês', () => {
@@ -196,9 +197,9 @@ describe('reserva investida e caixa em 15/09/2026 (fixtures da spec §9)', () =>
     });
 
     expectMoney(report.totalReserve, 19017.42);
-    expectMoney(report.totalDebt, -3821.62);
+    expectMoney(report.totalDebt, -3821.52);
     expectMoney(report.monthlyCost, 2000);
     expectMoney(report.expectedReserve, 12000);
-    expectMoney(report.gap, 3195.8);
+    expectMoney(report.gap, 3195.9);
   });
 });

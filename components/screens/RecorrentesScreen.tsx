@@ -689,7 +689,7 @@ function RecurringFormSheet({
   const [tagIds, setTagIds] = useState<string[]>(initial?.tagIds ?? []);
   const [splitting, setSplitting] = useState(Boolean(initial?.installmentCount));
   const [installment, setInstallment] = useState({
-    count: String(initial?.installmentCount ?? 10),
+    count: initial?.installmentCount ? String(initial.installmentCount) : '',
     // The template has no date: the first charge is only known when it is launched.
     firstDebitDate: todayISO(),
     accounting: (initial?.installmentAccounting ?? 'upfront') as InstallmentAccounting,

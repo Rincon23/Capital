@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   computeMonthSummary,
   type Expense,
@@ -19,6 +19,7 @@ import {
   undoLateExpense,
 } from '@/lib/storage';
 import { toStorageErrorMessage } from '@/lib/storage/errors';
+import { useAppReturn } from './useAppReturn';
 
 export interface UseMonthDataResult {
   monthData: MonthData | null;
@@ -57,7 +58,11 @@ export function useMonthData(month: Month, currentTopics?: TopicConfig[]): UseMo
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
+  // Counts the reads that show themselves: a silent one that ends after a newer one is dropped.
+  const reads = useRef(0);
+
   const refresh = useCallback(async () => {
+    reads.current += 1;
     setLoading(true);
     setError(null);
     try {
@@ -78,6 +83,16 @@ export function useMonthData(month: Month, currentTopics?: TopicConfig[]): UseMo
     // eslint-disable-next-line react-hooks/set-state-in-effect
     void refresh();
   }, [refresh]);
+
+  useAppReturn(() => {
+    const turn = reads.current;
+    budgetRepository
+      .peekMonth(month)
+      .then((next) => {
+        if (turn === reads.current) setMonthData(next);
+      })
+      .catch(() => undefined);
+  });
 
   const guard = useCallback(
     async <T>(action: () => Promise<T>): Promise<T> => {

@@ -69,13 +69,24 @@ type PlanShape = Pick<InstallmentPlan, 'firstDebitDate' | 'count'> &
   Partial<Pick<InstallmentPlan, 'paidCount' | 'advancedCount'>>;
 
 /**
- * The value of one instalment, `totalAmount / count`, deliberately **not** rounded: the card debt
- * is the sum of many of them (872,36 in 10× is 87,236 each), and rounding here would drift by
- * cents on every plan. Round only when the instalment becomes an expense or is displayed.
+ * The value of one instalment, `totalAmount / count`, not rounded: what a screen shows as "10× de
+ * R$ 87,24". What a charge is worth on its bill, in cents, is `chargeAmount`.
  */
 export function installmentAmount(plan: Pick<InstallmentPlan, 'totalAmount' | 'count'>): number {
   if (plan.count <= 0) return 0;
   return plan.totalAmount / plan.count;
+}
+
+/**
+ * What charge `number` (1-based) is worth on the bill: the instalment in whole cents, with the last
+ * one taking what the rounding left (R$ 100,00 in 3× is 33,33 + 33,33 + 33,34), so the charges of a
+ * purchase always add up to what it cost.
+ */
+export function chargeAmount(plan: Pick<InstallmentPlan, 'totalAmount' | 'count'>, number: number): number {
+  const each = round2(installmentAmount(plan));
+  if (number < plan.count) return each;
+  const last = round2(plan.totalAmount - each * (plan.count - 1));
+  return last > 0 ? last : each;
 }
 
 /** The last charge date the plan still owns ("fim"). */
@@ -165,7 +176,7 @@ export function installmentExpense(plan: InstallmentPlan, number: number, dueDat
     id: installmentExpenseId(plan.id, number),
     categoryKind: plan.categoryKind,
     description: `${plan.name} ${number}/${plan.count}`,
-    amount: round2(installmentAmount(plan)),
+    amount: chargeAmount(plan, number),
     date: dueDate,
     singleInstallmentCard: true,
     source: 'installment',
@@ -210,11 +221,11 @@ export function expenseDayLabel(expense: Pick<Expense, 'date' | 'purchaseDate'>)
 export function installmentDebt(plans: InstallmentPlan[], openOf: (cardId: string) => Month): number {
   let total = 0;
   for (const plan of plans) {
-    const amount = installmentAmount(plan);
     const open = openOf(plan.cardId ?? UNASSIGNED_CARD_ID);
-    for (const dueDate of activeDueDates(plan)) {
-      if (shiftMonth(dueDate.slice(0, 7), plan.billOffset ?? 0) > open) total += amount;
-    }
+    installmentDueDates(plan).forEach((dueDate, index) => {
+      if (!isActiveCharge(plan, index + 1)) return;
+      if (shiftMonth(dueDate.slice(0, 7), plan.billOffset ?? 0) > open) total += chargeAmount(plan, index + 1);
+    });
   }
   return -round2(total);
 }
@@ -263,7 +274,12 @@ export interface AdvanceInput {
 
 /** What the advanced charges were worth before any discount. */
 export function advanceTotal(plan: InstallmentPlan, count: number): number {
-  return round2(installmentAmount(plan) * Math.max(0, count));
+  const { first, last } = activeChargeRange(plan);
+  let total = 0;
+  for (let number = last; number >= first && number > last - count; number -= 1) {
+    total += chargeAmount(plan, number);
+  }
+  return round2(total);
 }
 
 /** What was actually paid: the advanced charges minus the discount, never below zero. */

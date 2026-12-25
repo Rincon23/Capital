@@ -165,7 +165,9 @@ botão fecha); renda e gasto abrem o formulário ali mesmo na Início. Nada diss
 - **Categorias** (`/mes/[mês]/categorias`; chamava-se "Gastos por categoria") — a tela conta a história em ordem: no topo,
   Renda e Total gasto (o que foi para Investimentos não é gasto: aparece numa linha à parte, "Fora
   isso, você separou R$ X para investir", aqui e no card Lançamentos da Início); depois as quatro categorias, cada card com **uma coisa em destaque, a
-  Sobra**, sobre a barra de quanto do limite já foi ("20% da renda" no canto; "Gastou R$ X" e
+  Sobra** (vira **Passou**, em vermelho, quando estoura), sobre a barra de quanto do limite já foi. Com
+  contas do mês ainda não lançadas, uma linha diz "Depois das contas: R$ X" (a parte de cada
+  categoria), e o topo leva até elas: "Faltam R$ X em contas do mês". No card ("20% da renda" no canto; "Gastou R$ X" e
   "Limite R$ Y" em letra pequena; o resto fica um toque adiante, no detalhe); depois custos fixos e
   imprevistos, com quanto cada categoria paga; e, no fim, fechar o mês. **Um mês só se fecha depois
   que acabou**: no mês de hoje (e nos seguintes) não existe botão, só a frase "Você fecha novembro
@@ -315,13 +317,13 @@ vencimento); só a "Não informado", que não tem vencimento, leva o mês das co
 mostra **um cartão por vez** (chips no topo, sem "Todos": duas faturas nunca são somadas; "Não
 informado" é mais um chip, quando existe) e abre na fatura aberta do cartão padrão. O título é
 "Fatura de novembro", e o cartão da fatura diz "vence seg, 30/11 · fecha 23/11", o total, o
-**selo** e o "Fatura paga":
+**selo** e o botão "Marcar como paga":
 
 - **Aberta**: ainda recebe compras (hoje ≤ fechamento);
 - **Fechada**: depois do fechamento, até o vencimento;
 - **Atrasada**: passou do vencimento e não foi paga;
-- **Paga**: tem "Fatura paga" (com "Marcar como não paga");
-- **Próxima**: depois da aberta. É dinheiro comprometido, não fatura a pagar: sem "Fatura paga",
+- **Paga**: já marcada (com "Marcar como não paga");
+- **Próxima**: depois da aberta. É dinheiro comprometido, não fatura a pagar: sem "Marcar como paga",
   fora da dívida das faturas (as parcelas dela contam na dívida dos parcelados; uma compra em 1×
   trocada para ela conta na dívida do cartão).
 
@@ -446,7 +448,7 @@ neles mudaria o valor de cada cobrança.
 
 **"Não informado".** O seletor de cartão sempre oferece **Não informar** — nada no Capital é de
 preenchimento obrigatório. Essas compras formam a fatura **"Não informado"**, que funciona
-**exatamente como a de um cartão**: fica como dívida até você tocar em **Fatura paga**, e
+**exatamente como a de um cartão**: fica como dívida até você tocar em **Marcar como paga**, e
 "Marcar como não paga" desfaz. **Nenhuma fatura sai sozinha no Capital**, nem essa: se você não
 marcar, a de setembro e a de outubro aparecem somadas, cada uma na sua linha. A única diferença é
 que ela não tem vencimento nem aviso no celular, porque não há data para avisar. No banco ela é a

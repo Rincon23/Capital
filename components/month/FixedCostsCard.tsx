@@ -108,7 +108,7 @@ export function FixedCostsCard({
           className="border-border text-foreground hover:bg-background inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-lg border px-4 text-sm font-medium"
         >
           <Plus aria-hidden className="h-4 w-4" />
-          Adicionar custo fixo
+          Lançar custo fixo
         </button>
       )}
     </div>

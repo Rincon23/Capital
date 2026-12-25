@@ -10,6 +10,7 @@ import {
   type Tag,
 } from '@/lib/budget';
 import { ExpenseFormSheet } from '@/components/month/ExpenseFormSheet';
+import { ConfirmProvider } from '@/components/ui/ConfirmSheet';
 import { TagPicker } from '../TagPicker';
 
 const topics = createDefaultTopics();
@@ -153,17 +154,19 @@ describe('ExpenseFormSheet com tags', () => {
     const onSave = vi.fn().mockResolvedValue(undefined);
     const onSaveTags = vi.fn().mockResolvedValue(undefined);
     render(
-      <ExpenseFormSheet
-        month="2026-09"
-        topics={topics}
-        specialCategories={DEFAULT_SPECIAL_CATEGORY_LABELS}
-        initial={initial}
-        onClose={vi.fn()}
-        onSave={onSave}
-        onSaveTags={onSaveTags}
-        onDelete={vi.fn()}
-        {...props}
-      />,
+      <ConfirmProvider>
+        <ExpenseFormSheet
+          month="2026-09"
+          topics={topics}
+          specialCategories={DEFAULT_SPECIAL_CATEGORY_LABELS}
+          initial={initial}
+          onClose={vi.fn()}
+          onSave={onSave}
+          onSaveTags={onSaveTags}
+          onDelete={vi.fn()}
+          {...props}
+        />
+      </ConfirmProvider>,
     );
     return { onSave, onSaveTags };
   }

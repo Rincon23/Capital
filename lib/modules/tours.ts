@@ -104,7 +104,7 @@ export const MODULE_TOURS: Record<ModuleKey, TourStepDefinition[]> = {
       route: card,
       anchor: 'cartao-fatura',
       title: 'A fatura de cada cartão',
-      description: 'Leva o nome do mês em que vence. Sai só com Fatura paga.',
+      description: 'Leva o nome do mês em que vence. Só sai quando você marcar como paga.',
       side: 'bottom',
     },
     {

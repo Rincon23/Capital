@@ -6,10 +6,12 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from 'react';
 import { currentMonthKey, type Month } from '@/lib/budget';
+import { useAppReturn } from '@/lib/hooks/useAppReturn';
 import { walletRepository } from '@/lib/storage';
 import { toStorageErrorMessage } from '@/lib/storage/errors';
 import { getLastViewedMonth } from '@/lib/storage/preferences';
@@ -46,7 +48,11 @@ export function WalletProvider({ children }: { children: ReactNode }) {
     if (stored) setMonth(stored);
   }, []);
 
+  // Counts the reads that show themselves: a silent one that ends after a newer one is dropped.
+  const reads = useRef(0);
+
   const refresh = useCallback(async () => {
+    reads.current += 1;
     setLoading(true);
     setError(null);
     try {
@@ -62,6 +68,16 @@ export function WalletProvider({ children }: { children: ReactNode }) {
     // eslint-disable-next-line react-hooks/set-state-in-effect
     void refresh();
   }, [refresh]);
+
+  useAppReturn(() => {
+    const turn = reads.current;
+    walletRepository
+      .getSnapshot()
+      .then((next) => {
+        if (turn === reads.current) setSnapshot(next);
+      })
+      .catch(() => undefined);
+  });
 
   const run = useCallback(
     async (action: () => Promise<void>) => {

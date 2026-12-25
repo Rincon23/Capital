@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import { Plus, X } from 'lucide-react';
+import { selectOnFocus } from '@/components/ui/AmountInput';
 import { BottomSheet } from '@/components/ui/BottomSheet';
 import { Chip } from '@/components/ui/Chip';
 import { Switch } from '@/components/ui/Switch';
@@ -299,6 +300,7 @@ export function ReminderFormSheet({
               Dia do mês
               <input
                 type="number"
+                onFocus={selectOnFocus}
                 inputMode="numeric"
                 min={1}
                 max={31}

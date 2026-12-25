@@ -86,7 +86,9 @@ export function ConfiguracoesScreen() {
 
       <AccountSection />
 
-      <InstallAppButton className="mx-4 w-auto" />
+      <div className="px-4 empty:hidden">
+        <InstallAppButton />
+      </div>
 
       <section className="flex flex-col gap-3 px-4">
         <h2 className="text-muted text-sm font-semibold">Tema</h2>

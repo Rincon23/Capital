@@ -1,6 +1,6 @@
 import { cardBillMonth, openBillMonth, UNASSIGNED_CARD_ID, type CardBillTotal } from './cards';
 import { shiftMonth } from './date';
-import { installmentAmount, installmentDueDates, isActiveCharge } from './installments';
+import { chargeAmount, installmentDueDates, isActiveCharge } from './installments';
 import { round2, sum } from './money';
 import type { CreditCard, Expense, InstallmentPlan, Month } from './types';
 
@@ -136,7 +136,6 @@ export interface PlannedCharge {
 export function plannedCharges(plans: InstallmentPlan[]): PlannedCharge[] {
   const charges: PlannedCharge[] = [];
   for (const plan of plans) {
-    const amount = installmentAmount(plan);
     installmentDueDates(plan).forEach((dueDate, index) => {
       if (!isActiveCharge(plan, index + 1)) return;
       charges.push({
@@ -145,7 +144,7 @@ export function plannedCharges(plans: InstallmentPlan[]): PlannedCharge[] {
         dueDate,
         month: shiftMonth(dueDate.slice(0, 7), plan.billOffset ?? 0),
         cardId: plan.cardId ?? UNASSIGNED_CARD_ID,
-        amount,
+        amount: chargeAmount(plan, index + 1),
       });
     });
   }

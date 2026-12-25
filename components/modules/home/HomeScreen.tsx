@@ -31,7 +31,7 @@ import {
 } from '@dnd-kit/core';
 import { SortableContext, rectSortingStrategy, sortableKeyboardCoordinates } from '@dnd-kit/sortable';
 import { getEventCoordinates } from '@dnd-kit/utilities';
-import { usePathname } from 'next/navigation';
+import { usePathname, useRouter } from 'next/navigation';
 import {
   ArrowLeftRight,
   Check,
@@ -43,7 +43,8 @@ import {
   RotateCcw,
   Trash2,
 } from 'lucide-react';
-import type { BudgetSettings, HomeWidgetKey } from '@/lib/budget';
+import { currentMonthKey, type BudgetSettings, type HomeWidgetKey } from '@/lib/budget';
+import { useAppReturn } from '@/lib/hooks/useAppReturn';
 import {
   HOME_HELP_ANCHOR,
   MAX_HOME_PAGES,
@@ -53,6 +54,7 @@ import {
   hiddenHomeCards,
   homeCards,
   homeEditTourSteps,
+  homeHref,
   isModuleOn,
   moveWidget,
   pageOfWidget,
@@ -77,7 +79,7 @@ import { useSettings } from '@/components/providers/SettingsProvider';
 import { BottomSheet } from '@/components/ui/BottomSheet';
 import { useConfirm } from '@/components/ui/ConfirmSheet';
 import { IconTile } from '@/components/ui/IconTile';
-import { popSheetEntry, pushSheetEntry, registerSheet } from '@/components/ui/sheetHistory';
+import { hasOpenSheet, popSheetEntry, pushSheetEntry, registerSheet } from '@/components/ui/sheetHistory';
 import { useToast } from '@/components/ui/Toast';
 import { useOneTimeHint } from '@/components/ui/useOneTimeHint';
 import { widgetVisual } from '../visuals';
@@ -150,6 +152,14 @@ export function HomeScreen({ settings, openApps }: { settings: BudgetSettings; o
   const confirm = useConfirm();
   const { startSteps } = useTour();
   const pathname = usePathname();
+  const router = useRouter();
+
+  // The Início is always the month of today. Left open since last month, it turns when the app
+  // comes back — never under a form, the menu or edit mode (all of them count as an open sheet).
+  useAppReturn(() => {
+    const today = currentMonthKey();
+    if (month < today && !hasOpenSheet()) router.replace(homeHref(today));
+  });
 
   const [layout, setLayout] = useState<HomeLayout>(() => ({
     pages: resolveHomePages(settings),

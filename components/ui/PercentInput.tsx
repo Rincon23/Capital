@@ -1,5 +1,7 @@
 'use client';
 
+import { selectOnFocus } from './AmountInput';
+
 interface PercentInputProps {
   /** Fraction 0..1 (e.g. 0.2 for 20%). */
   value: number;
@@ -23,6 +25,7 @@ export function PercentInput({ value, onChange, ariaLabel, step = 1 }: PercentIn
     <div className="border-border bg-background focus-within:ring-primary flex shrink-0 items-stretch overflow-hidden rounded-md border focus-within:ring-2">
       <input
         type="number"
+        onFocus={selectOnFocus}
         min={0}
         max={100}
         step={0.1}

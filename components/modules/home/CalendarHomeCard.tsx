@@ -79,7 +79,7 @@ export function CalendarHomeCard() {
     <section className={frame} aria-label="Calendário dos próximos 30 dias" data-tour="card-calendar">
       {header(
         appointments.length === 0
-          ? 'Nada marcado nos próximos 30 dias'
+          ? `Nenhum lembrete com data até ${formatDayMonth(last)}`
           : `${appointments.length} ${appointments.length === 1 ? 'compromisso' : 'compromissos'} nos próximos 30 dias`,
       )}
 

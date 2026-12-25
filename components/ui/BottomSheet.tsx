@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { popSheetEntry, pushSheetEntry, registerSheet } from './sheetHistory';
+import { isTopSheet, popSheetEntry, pushSheetEntry, registerSheet } from './sheetHistory';
 import { UnsavedChanges } from './unsavedChanges';
 
 interface BottomSheetProps {
@@ -90,7 +90,7 @@ export function BottomSheet({
   useEffect(() => {
     if (!open) return;
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape') return;
+      if (event.key !== 'Escape' || !isTopSheet(entry.current)) return;
       if (handlers.current.asking) setAsking(false);
       else handlers.current.requestClose();
     };
