@@ -42,6 +42,9 @@ numa conta que falta: **Lançar**, **Já lancei este mês** e **Editar conta**.
   primeiro) e liga os dois.
 - Dia do vencimento é **opcional** ("Não informar" é a primeira opção); 29–31 caem no último dia dos
   meses curtos.
+- Conta cadastrada **depois** do vencimento do mês não está atrasada (`createdOn`): "todo dia 5", sem
+  aviso no celular até o próximo vencimento. O formulário diz quando o app avisa, ou por que não
+  (`components/settings/BillNoticeHint.tsx`); nunca prometa aviso sem aparelho ativado.
 - Conta parcelada: guarda em quantas vezes e como entra no orçamento, **sem data** (a primeira
   cobrança vem do cartão no dia do lançamento). Tirar o cartão da conta apaga o parcelamento dela.
 - Aviso: no dia do vencimento, no horário da engrenagem (padrão 09:00), e com "Lembrar de novo até

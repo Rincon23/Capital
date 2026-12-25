@@ -377,6 +377,20 @@ describe("the month's check", () => {
     ).rejects.toMatchObject({ code: 'NOT_FOUND' });
   });
 
+  it('a salary that repeats is already in a month nobody wrote in: the deposit confers with it', async () => {
+    const { repo, banks, deps } = await newPerson();
+    await repo.saveIncome('2026-09', { id: 'sal', source: 'Salário', amount: 3000, date: '2026-09-15', repeatId: 'sal' });
+    // Marking it in a month long over opens today's month: here, October is still untouched.
+    await repo.deleteMonth('2026-10');
+    await banks.upsertTransactions([
+      tx({ transactionId: 'deposito', type: 'CREDIT', amount: 3000, date: '2026-10-15', description: 'SALARIO' }),
+    ]);
+    const review = await check(deps);
+    expect(await repo.getMonth('2026-10')).toBeUndefined();
+    expect(review.incomes.missing).toEqual([]);
+    expect(review.incomes.matched).toHaveLength(1);
+  });
+
   it('a Pix for a "Reembolso" already marked as received: confers, or asks, and the list offers it', async () => {
     const { repo, banks, deps } = await newPerson();
     await repo.saveSettings({ ...(await repo.getSettings()), modules: { expenses: true, reimbursable: true } });

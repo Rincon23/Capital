@@ -219,7 +219,11 @@ export async function buildReview(
     if (loaded.has(wanted)) return;
     const data = await repo.getMonth(wanted);
     loaded.set(wanted, data);
-    if (!data) return;
+    if (!data) {
+      // Nothing written there yet, but an income that repeats is already in it.
+      for (const income of (await repo.peekMonth(wanted)).incomes) incomes.push({ month: wanted, income });
+      return;
+    }
     for (const expense of data.expenses) launched.push({ month: wanted, expense });
     for (const income of data.incomes) incomes.push({ month: wanted, income });
   };
@@ -763,7 +767,7 @@ async function linkEntries(
     throw new HttpError(409, 'ALREADY_REVIEWED', 'Isso já foi conferido. A lista foi atualizada.');
   }
   const months = new Map<Month, MonthData | undefined>();
-  for (const { month } of input.entries) if (!months.has(month)) months.set(month, await repo.getMonth(month));
+  for (const { month } of input.entries) if (!months.has(month)) months.set(month, await repo.peekMonth(month));
   for (const { month, entryId } of input.entries) {
     const data = months.get(month);
     const exists =

@@ -51,7 +51,7 @@ function next() {
 
 describe('OnboardingWizard (configuração das categorias)', () => {
   it('uma pergunta por vez: renda, custos fixos, imprevistos e as % com o limite de cada uma', async () => {
-    const { onComplete } = renderWizard();
+    const { onComplete, saveSettings } = renderWizard();
 
     // 1. Income: no intro screen before it.
     expect(screen.getByRole('heading', { name: 'Quanto você ganha por mês?' })).toBeInTheDocument();
@@ -86,8 +86,9 @@ describe('OnboardingWizard (configuração das categorias)', () => {
     await waitFor(() => expect(onComplete).toHaveBeenCalledTimes(1));
     expect(budgetRepository.saveIncome).toHaveBeenCalledWith(
       expect.any(String),
-      expect.objectContaining({ amount: 5000, source: 'Renda mensal' }),
+      expect.objectContaining({ amount: 5000, source: 'Renda mensal', repeatId: expect.any(String) }),
     );
+    expect(saveSettings).toHaveBeenCalledWith(expect.objectContaining({ fixedCostsEstimate: 1000 }));
   });
 
   it('só muda as % das quatro: não tem como criar categoria', async () => {
@@ -122,12 +123,13 @@ describe('OnboardingWizard (configuração das categorias)', () => {
         { id: 'b', categoryKind: 'unforeseen', amount: 200 },
       ],
     } as never);
-    const { onComplete } = renderWizard(true);
+    const { onComplete, saveSettings } = renderWizard(true);
     // Prazeres: 20% of R$ 3.000 minus 20% of R$ 1.200.
     expect(await screen.findByText('R$ 360,00')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Pronto' }));
     await waitFor(() => expect(onComplete).toHaveBeenCalledTimes(1));
     expect(setUnforeseenEstimate).not.toHaveBeenCalledWith(200);
+    expect(saveSettings.mock.calls[0][0]).not.toHaveProperty('fixedCostsEstimate');
   });
 
   it('"Ajustar as %" abre direto nas %, e "Voltar" ainda chega nas outras perguntas', () => {

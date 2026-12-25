@@ -187,6 +187,27 @@ export function MonthShell({ month, children }: { month: Month; children: ReactN
     });
   }
 
+  /** A new income: saved, then a toast that says so, where it counts and whether it comes back. */
+  async function saveNewIncome(income: Income) {
+    await monthData.saveIncome(income);
+    const where = formatMonthName(month).toLowerCase();
+    showToast(
+      `${income.source}: ${formatBRL(income.amount)} em ${where}${income.repeatId ? ' e todo mês' : ''}.`,
+      'success',
+      {
+        action: {
+          label: 'Desfazer',
+          onClick: () => {
+            void monthData
+              .deleteIncome(income.id)
+              .then(() => showToast('Renda desfeita.', 'info'))
+              .catch(() => showToast('Não foi possível desfazer. Tente de novo.', 'error'));
+          },
+        },
+      },
+    );
+  }
+
   /** The toast of a new purchase in instalments: what was saved, where it counted, "Desfazer". */
   function announceInstallment(plan: InstallmentPlan) {
     const bought = (plan.purchaseDate ?? plan.firstDebitDate).slice(0, 7);
@@ -293,7 +314,7 @@ export function MonthShell({ month, children }: { month: Month; children: ReactN
               : undefined
           }
           onClose={() => setIncomeForm({ open: false })}
-          onSave={monthData.saveIncome}
+          onSave={incomeForm.initial ? monthData.saveIncome : saveNewIncome}
           onDelete={monthData.deleteIncome}
         />
       )}

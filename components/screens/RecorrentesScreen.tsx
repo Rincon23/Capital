@@ -11,6 +11,7 @@ import {
   formatDayMonth,
   formatMonthLabel,
   nextMonth,
+  nextRecurringDueDate,
   parseAmountInput,
   previousMonth,
   recurringChecklist,
@@ -34,6 +35,7 @@ import { ExpenseFormSheet } from '@/components/month/ExpenseFormSheet';
 import { MonthSwipe, useMonthSwipe } from '@/components/month/MonthSwipe';
 import { MonthSwipeHint } from '@/components/month/MonthSwipeHint';
 import { useSettings } from '@/components/providers/SettingsProvider';
+import { BillNoticeHint } from '@/components/settings/BillNoticeHint';
 import { NotificationsSection } from '@/components/settings/NotificationsSection';
 import { AmountInput } from '@/components/ui/AmountInput';
 import { BottomSheet } from '@/components/ui/BottomSheet';
@@ -127,7 +129,8 @@ function Recorrentes() {
   async function handleSave(item: RecurringExpense) {
     try {
       await run(() => walletRepository.saveRecurring(item));
-      showToast('Conta salva.');
+      const next = item.dueDay ? nextRecurringDueDate(item.dueDay, snapshot?.today ?? todayISO()) : null;
+      showToast(next ? `Conta salva. Próximo vencimento: ${formatDayMonth(next)}.` : 'Conta salva.');
       setEditing(null);
       setCreating(false);
     } catch {
@@ -436,6 +439,7 @@ function Recorrentes() {
           specialCategories={settings.specialCategories}
           showReimbursable={isModuleOn(settings, 'reimbursable')}
           cardEnabled={cardOn}
+          notices={snapshot?.recurringSettings}
           initial={editing ?? undefined}
           onClose={() => {
             setCreating(false);
@@ -657,6 +661,7 @@ function RecurringFormSheet({
   specialCategories,
   showReimbursable,
   cardEnabled,
+  notices,
   initial,
   onClose,
   onSave,
@@ -667,6 +672,8 @@ function RecurringFormSheet({
   showReimbursable: boolean;
   /** Without the card module the template keeps its card flag but does not ask about it. */
   cardEnabled: boolean;
+  /** How the notices of the bills are set, to say under the due day when this one is warned about. */
+  notices?: RecurringSettings;
   initial?: RecurringExpense;
   onClose: () => void;
   onSave: (item: RecurringExpense) => Promise<void>;
@@ -766,17 +773,20 @@ function RecurringFormSheet({
           />
         </label>
 
-        <label className="text-muted flex flex-col gap-1.5 text-sm font-medium">
-          Dia do vencimento
-          <select value={dueDay} onChange={(e) => setDueDay(e.target.value)} className={INPUT}>
-            <option value="">Não informar</option>
-            {Array.from({ length: MAX_DUE_DAY }, (_, index) => index + 1).map((day) => (
-              <option key={day} value={String(day)}>
-                Todo dia {day}
-              </option>
-            ))}
-          </select>
-        </label>
+        <div className="flex flex-col gap-1.5">
+          <label className="text-muted flex flex-col gap-1.5 text-sm font-medium">
+            Dia do vencimento
+            <select value={dueDay} onChange={(e) => setDueDay(e.target.value)} className={INPUT}>
+              <option value="">Não informar</option>
+              {Array.from({ length: MAX_DUE_DAY }, (_, index) => index + 1).map((day) => (
+                <option key={day} value={String(day)}>
+                  Todo dia {day}
+                </option>
+              ))}
+            </select>
+          </label>
+          {dueDay && notices && <BillNoticeHint dueDay={Number(dueDay)} settings={notices} />}
+        </div>
 
         {cardEnabled && (
           <label className="text-foreground flex min-h-[44px] items-center gap-2 text-sm">

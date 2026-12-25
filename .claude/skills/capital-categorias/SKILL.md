@@ -71,8 +71,9 @@ fechar o mês. Detalhe em `/mes/[mês]/categoria/[id]`. Sem renda no mês, aviso
   novembro quando o mês acabar") e a API recusa (`MONTH_NOT_OVER`, contando o mês de quem está mais
   adiantado no fuso). Com vários abertos: "Fechar todos os meses anteriores" e "Fechar só {mês}".
 - Perguntas da primeira visita: uma por tela, cada uma com exemplo (renda, custos fixos,
-  imprevistos, %). Os custos ali são **previsão** — nada é lançado; a tela avisa que os limites
-  caem quando os custos forem lançados. Renda começa vazia (com exemplo). Elas **abrem sozinhas** na
+  imprevistos, %). Os custos ali são **previsão** — nada é lançado. Os custos fixos ficam em
+  `fixedCostsEstimate` e entram no "Depois das contas" até serem lançados ou cadastrados
+  (`fixedCostsStillExpected`, sem contar duas vezes); só o que a pessoa digitou é guardado. Renda começa vazia (com exemplo). Elas **abrem sozinhas** na
   primeira visita — é o "tour inicial" do dono; o tour spotlight nunca.
 
 ## Decisões do dono

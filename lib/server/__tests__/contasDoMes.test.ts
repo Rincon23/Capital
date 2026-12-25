@@ -130,10 +130,18 @@ describe('Contas do mês', () => {
     await expect(wallet.launchRecurring('nada', '2026-10', '2026-10-10')).rejects.toMatchObject({ status: 404 });
   });
 
+  /** Registered long before the October of these tests: a bill registered after its day is not late. */
+  const registeredLongAgo = (id: string) =>
+    db
+      .update(schema.recurringExpenses)
+      .set({ createdAt: new Date('2026-08-01T12:00:00Z') })
+      .where(eq(schema.recurringExpenses.userId, id));
+
   it('avisa no dia do vencimento com o botão Lançar, e para quando a conta é lançada', async () => {
     const { id, wallet } = await newAccount();
     await wallet.saveRecurring(bill());
     await wallet.saveRecurring(bill({ id: 'agua', description: 'Água', amount: 90 }));
+    await registeredLongAgo(id);
     const { sender, payloads } = recordingSender(id);
 
     await runJob(at('2026-10-09', '09:00'), at('2026-10-10', '09:00'), sender);
@@ -158,6 +166,8 @@ describe('Contas do mês', () => {
     await quiet.wallet.saveRecurringSettings({ notifyEnabled: false, notifyTime: '09:00', repeatUntilLaunched: true });
     const off = await newAccount({ recurring: true, expenses: false });
     await off.wallet.saveRecurring(bill());
+    await registeredLongAgo(quiet.id);
+    await registeredLongAgo(off.id);
 
     const a = recordingSender(quiet.id);
     const b = recordingSender(off.id);

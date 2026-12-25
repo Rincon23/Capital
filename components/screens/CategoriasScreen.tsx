@@ -6,6 +6,7 @@ import { useRouter } from 'next/navigation';
 import { Percent } from 'lucide-react';
 import {
   currentMonthKey,
+  fixedCostsStillExpected,
   formatBRL,
   formatMonthLabel,
   formatMonthName,
@@ -105,8 +106,13 @@ function Categorias() {
   // A month is only closed once it is over: today's month (and any later one) has no button for it.
   const ended = month < currentMonthKey();
   const investing = settings ? investmentTopicId(settings.topics) : undefined;
+  /** Of the fixed costs told in the questions, what is neither launched nor a bill of the month yet. */
+  const expected =
+    summary && bills ? fixedCostsStillExpected(settings?.fixedCostsEstimate, summary.fixedTotal, bills.pending) : 0;
   const billsShare =
-    summary && bills ? pendingBillsByTopic(bills.pending, summary.topics, bills.today, bills.cards) : null;
+    summary && bills
+      ? pendingBillsByTopic(bills.pending, summary.topics, bills.today, bills.cards, expected)
+      : null;
   const shared = summary ? summary.fixedTotal + summary.unforeseenTotal : 0;
   const thisMonth = formatMonthName(month).toLowerCase();
   const followingMonth = formatMonthName(nextMonth(month)).toLowerCase();
@@ -189,7 +195,14 @@ function Categorias() {
               </div>
               {/* Why a limit is not just the % of the income — or why it will still go down: the
                   bills not launched yet, which each category below already says apart. */}
-              {bills && bills.total > 0 ? (
+              {bills && expected > 0 ? (
+                <Link
+                  href="/carteira/recorrentes"
+                  className="text-primary -mt-2 inline-flex min-h-[36px] items-center self-start text-sm font-semibold"
+                >
+                  Faltam {formatBRL(bills.total + expected)} em contas, pela sua previsão ›
+                </Link>
+              ) : bills && bills.total > 0 ? (
                 <Link
                   href="/carteira/recorrentes"
                   className="text-primary -mt-2 inline-flex min-h-[36px] items-center self-start text-sm font-semibold"

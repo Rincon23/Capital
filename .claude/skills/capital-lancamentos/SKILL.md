@@ -48,6 +48,10 @@ de {mês}" fica na engrenagem.
   uma linha curta; o resto num ⓘ. "Fora do orçamento" só ganha filtro depois que o mês tem um.
 - Renda "Para quais categorias": "Todas, pelas %" (Recomendado, padrão) ou "Uma categoria só" (Não
   recomendado) — `Income.topicId`.
+- **Renda que repete todo mês** (`Income.repeatId`, `lib/budget/incomes.ts`; `followRepeatIn` em
+  `budgetRepository.ts`): o mês novo nasce com ela (`buildMonth`) e ela já aparece nos meses que não
+  existem. Mudar vale daquele mês em diante; desligar ou excluir para dali em diante; cópia mudada à
+  mão num mês seguinte não é tocada. `repeatId` ausente ao salvar = mantém; `null` = não repete.
 - **Mês fechado**: o formulário recusa ("O mês … está fechado"), exceto as tags e o "Já me pagou".
   Mas um gasto **novo** com data num mês anterior **já usado** vai para aquele mês mesmo fechado
   (a cascata recalcula a sobra); mês nunca usado, data futura e edições seguem o comportamento antigo.

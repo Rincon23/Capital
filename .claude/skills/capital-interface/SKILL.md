@@ -15,7 +15,8 @@ de uma tela é do chat do módulo dela; quando a mudança aqui muda várias tela
   para gráficos), `components/providers/ThemeProvider.tsx` (claro/escuro/sistema, em `localStorage`),
   fonte Geist em `app/layout.tsx`. Cor das categorias: `lib/budget/colors.ts`.
 - Componentes: `components/ui/*` — `BottomSheet` (+ `sheetHistory.ts`: voltar do celular fecha a
-  folha; `unsavedChanges.ts`: "Salvar as alterações?"), `ConfirmSheet` (`useConfirm`), `Toast`,
+  folha; `unsavedChanges.ts`: "Salvar as alterações?"), `ConfirmSheet` (`useConfirm`), `Toast`
+  (`queued: true` para o que é bônus e espera a confirmação do que foi salvo),
   `Fab`, `Switch`, `Chip`, `ProgressBar`, `IconTile`, `InfoTip` (o ⓘ), `AmountInput`, `PercentInput`,
   `CategoryPicker`, `CardPicker`, `useOneTimeHint`.
 - Layout e gestos: `components/layout/PageHeader.tsx` (seta de voltar à Início),

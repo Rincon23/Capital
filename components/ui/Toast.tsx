@@ -26,15 +26,25 @@ interface Toast {
   kind: ToastKind;
   message: string;
   action?: ToastAction;
+  /** It waits for its turn (see `showToast`): an ordinary message never makes it disappear. */
+  queued?: boolean;
 }
 
 interface ToastContextValue {
   /**
    * Shows a short message at the bottom of the screen. Replaces the bot's ✅ / ↩️ / ⚠️ replies.
    * An `action` (e.g. "Desfazer") adds a button and keeps the message up a little longer.
-   * Only one message is up at a time: a new one takes the place of the one on screen.
+   * Only one message is up at a time: a new one takes the place of the one on screen — unless it is
+   * `queued`, for what is a bonus and not the answer to a tap (the XP): that one waits until the
+   * answer has been read, and comes back after an answer that arrives over it.
    */
-  showToast: (message: string, kind?: ToastKind, options?: { action?: ToastAction }) => void;
+  showToast: (
+    message: string,
+    kind?: ToastKind,
+    options?: { action?: ToastAction; queued?: boolean },
+  ) => void;
+  /** Whether no message is up or waiting: what would cover one (a new level) waits for this. */
+  isQuiet: () => boolean;
 }
 
 const ToastContext = createContext<ToastContextValue | null>(null);
@@ -62,44 +72,61 @@ const ICONS: Record<ToastKind, string> = { success: '✅', error: '⚠️', info
 export function ToastProvider({ children }: { children: ReactNode }) {
   const [toast, setToast] = useState<Toast | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  /** The message on screen, for the callbacks, and the ones waiting for it to go. */
+  const current = useRef<Toast | null>(null);
+  const queue = useRef<Toast[]>([]);
 
   const clearTimer = useCallback(() => {
     if (timer.current) clearTimeout(timer.current);
     timer.current = null;
   }, []);
 
-  /** Takes the balloon `id` away — unless a newer one has already taken its place. */
-  const dismiss = useCallback(
-    (id: string) => {
-      setToast((prev) => {
-        if (prev?.id !== id) return prev;
-        clearTimer();
-        return null;
-      });
+  /** Puts `next` up (null: nothing) and starts its time; when that ends, the next one waiting. */
+  const put = useCallback(
+    function put(next: Toast | null) {
+      clearTimer();
+      current.current = next;
+      setToast(next);
+      if (!next) return;
+      timer.current = setTimeout(
+        () => put(queue.current.shift() ?? null),
+        next.action ? WITH_ACTION_MS : VISIBLE_MS,
+      );
     },
     [clearTimer],
   );
 
-  const schedule = useCallback(
-    (next: Toast) => {
-      clearTimer();
-      timer.current = setTimeout(() => dismiss(next.id), next.action ? WITH_ACTION_MS : VISIBLE_MS);
+  /** Takes the balloon `id` away — unless a newer one has already taken its place. */
+  const dismiss = useCallback(
+    (id: string) => {
+      if (current.current?.id === id) put(queue.current.shift() ?? null);
     },
-    [clearTimer, dismiss],
+    [put],
   );
 
   const showToast = useCallback(
-    (message: string, kind: ToastKind = 'success', options?: { action?: ToastAction }) => {
-      const next = { id: createId(), kind, message, action: options?.action };
-      setToast(next);
-      schedule(next);
+    (
+      message: string,
+      kind: ToastKind = 'success',
+      options?: { action?: ToastAction; queued?: boolean },
+    ) => {
+      const next: Toast = { id: createId(), kind, message, ...options };
+      const up = current.current;
+      if (next.queued && up) {
+        queue.current.push(next);
+        return;
+      }
+      if (up?.queued) queue.current.unshift(up);
+      put(next);
     },
-    [schedule],
+    [put],
   );
+
+  const isQuiet = useCallback(() => current.current === null, []);
 
   useEffect(() => clearTimer, [clearTimer]);
 
-  const value = useMemo(() => ({ showToast }), [showToast]);
+  const value = useMemo(() => ({ showToast, isQuiet }), [showToast, isQuiet]);
 
   return (
     <ToastContext.Provider value={value}>
@@ -118,7 +145,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
             toast={toast}
             onDismiss={() => dismiss(toast.id)}
             onHold={clearTimer}
-            onRelease={() => schedule(toast)}
+            onRelease={() => put(toast)}
           />
         )}
       </div>

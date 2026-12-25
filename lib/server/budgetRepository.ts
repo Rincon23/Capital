@@ -3,6 +3,7 @@ import {
   asc,
   desc,
   eq,
+  gt,
   gte,
   inArray,
   isNotNull,
@@ -19,6 +20,7 @@ import { computeMonthSummary } from '../budget/calculations';
 import { resolveSpecialCategoryLabels } from '../budget/categories';
 import { DEFAULT_SPECIAL_CATEGORY_COLORS } from '../budget/colors';
 import { nextMonth } from '../budget/date';
+import { repeatedIncome, repeatedIncomes, repeats } from '../budget/incomes';
 import { installmentExpense, installmentsDueIn } from '../budget/installments';
 import {
   carrySource,
@@ -68,6 +70,7 @@ import {
 import type { Database, Transaction } from './db/types';
 import { homeTemplate } from './homeTemplate';
 import { HttpError } from './httpError';
+import { latestCurrentMonth } from './monthEnd';
 import { checkQuota, QUOTAS } from './quotas';
 
 /**
@@ -103,6 +106,7 @@ function toIncome(row: IncomeRow): Income {
   if (row.date) income.date = row.date;
   if (row.topicId) income.topicId = row.topicId;
   if (row.tagIds.length > 0) income.tagIds = row.tagIds;
+  if (row.repeatId) income.repeatId = row.repeatId;
   return income;
 }
 
@@ -265,6 +269,7 @@ export class PostgresBudgetRepository implements BudgetRepository {
   async saveIncome(month: Month, income: Income): Promise<void> {
     await this.write(async (tx) => {
       await this.ensureOpenMonthIn(tx, month);
+      const before = await this.incomeIn(tx, month, income.id);
       const tagIds = await this.cleanTagIdsIn(tx, 'income', income.tagIds);
       const values = {
         month,
@@ -273,6 +278,7 @@ export class PostgresBudgetRepository implements BudgetRepository {
         date: income.date || null,
         topicId: income.topicId || null,
         ...(tagIds !== undefined ? { tagIds } : {}),
+        ...(income.repeatId !== undefined ? { repeatId: income.repeatId } : {}),
       };
       const [last] = await tx
         .select({
@@ -290,18 +296,121 @@ export class PostgresBudgetRepository implements BudgetRepository {
         .insert(incomes)
         .values({ userId: this.userId, id: income.id, position: (last?.position ?? -1) + 1, ...values })
         .onConflictDoUpdate({ target: [incomes.userId, incomes.id], set: values });
+      await this.followRepeatIn(tx, month, before, await this.incomeIn(tx, month, income.id));
       await this.recascade(tx, month);
     });
   }
 
   async deleteIncome(month: Month, incomeId: string): Promise<void> {
     await this.write(async (tx) => {
-      await this.requireOpenMonthIn(tx, month);
+      // The month may still not exist: a repeating income already shows in it, and can be taken out.
+      await this.ensureOpenMonthIn(tx, month);
+      const before = await this.incomeIn(tx, month, incomeId);
       await tx
         .delete(incomes)
         .where(and(eq(incomes.userId, this.userId), eq(incomes.month, month), eq(incomes.id, incomeId)));
+      await this.followRepeatIn(tx, month, before, undefined);
       await this.recascade(tx, month);
     });
+  }
+
+  private async incomeIn(tx: Transaction, month: Month, id: string): Promise<Income | undefined> {
+    const [row] = await tx
+      .select()
+      .from(incomes)
+      .where(and(eq(incomes.userId, this.userId), eq(incomes.month, month), eq(incomes.id, id)));
+    return row && toIncome(row);
+  }
+
+  private async insertIncomesIn(tx: Transaction, month: Month, list: Income[]): Promise<void> {
+    if (list.length === 0) return;
+    const [last] = await tx
+      .select({ position: max(incomes.position) })
+      .from(incomes)
+      .where(and(eq(incomes.userId, this.userId), eq(incomes.month, month)));
+    await tx
+      .insert(incomes)
+      .values(
+        list.map((income, index) => ({
+          userId: this.userId,
+          id: income.id,
+          month,
+          source: income.source,
+          amount: income.amount,
+          date: income.date ?? null,
+          topicId: income.topicId ?? null,
+          tagIds: income.tagIds ?? [],
+          repeatId: income.repeatId ?? null,
+          position: (last?.position ?? -1) + 1 + index,
+        })),
+      )
+      .onConflictDoNothing();
+  }
+
+  /**
+   * "Repete todo mês", for the months after `month` that already exist (a parcelled purchase, say,
+   * creates them ahead of time; any other month is born with its copy, see `buildMonth`). Starting
+   * to repeat reaches each one from today's month on: an income of the same source already there
+   * joins the series as it is, and without one the month gets a copy.
+   * After that, a change — or the end of it — reaches the months still to come whose copy was as it
+   * was before: what was already received, or changed by hand there, stays.
+   */
+  private async followRepeatIn(
+    tx: Transaction,
+    month: Month,
+    before: Income | undefined,
+    after: Income | undefined,
+  ): Promise<void> {
+    const series = before?.repeatId ?? after?.repeatId;
+    if (!series) return;
+    const today = latestCurrentMonth();
+    const sameSource = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
+    // Marked in a month long over: today's has to exist, or it would be born from the one in between.
+    if (!before?.repeatId && month < today) await this.ensureMonthIn(tx, today);
+    const later = await this.loadMonths(
+      tx,
+      and(gt(months.month, month), gte(months.month, today), eq(months.closed, false)),
+    );
+    for (const data of later) {
+      const copy = data.incomes.find((income) => income.repeatId === series);
+      if (!copy) {
+        if (before?.repeatId || !after || !repeats(after)) continue;
+        const same = data.incomes.find((income) => !income.repeatId && sameSource(income.source, after.source));
+        if (same) {
+          await tx
+            .update(incomes)
+            .set({ repeatId: series })
+            .where(and(eq(incomes.userId, this.userId), eq(incomes.id, same.id)));
+          continue;
+        }
+        await this.insertIncomesIn(tx, data.month, [repeatedIncome(after, month, data.month)]);
+        continue;
+      }
+      if (!before || !repeats(before) || data.month <= today) continue;
+      const expected = repeatedIncome(before, month, data.month);
+      const untouched =
+        copy.amount === expected.amount &&
+        copy.source === expected.source &&
+        copy.date === expected.date &&
+        (copy.topicId ?? null) === (expected.topicId ?? null);
+      if (!untouched) continue;
+      const own = and(eq(incomes.userId, this.userId), eq(incomes.month, data.month), eq(incomes.id, copy.id));
+      if (!after || !repeats(after)) {
+        await tx.delete(incomes).where(own);
+        continue;
+      }
+      const next = repeatedIncome(after, month, data.month);
+      await tx
+        .update(incomes)
+        .set({
+          source: next.source,
+          amount: next.amount,
+          date: next.date ?? null,
+          topicId: next.topicId ?? null,
+          tagIds: next.tagIds ?? [],
+        })
+        .where(own);
+    }
   }
 
   async saveExpense(month: Month, expense: Expense): Promise<void> {
@@ -1018,6 +1127,7 @@ export class PostgresBudgetRepository implements BudgetRepository {
         topicsSnapshot: created.topicsSnapshot,
       })
       .onConflictDoNothing();
+    await this.insertIncomesIn(tx, month, created.incomes);
     // The instalments charged this month become real expenses as soon as the month exists;
     // `buildMonth` already put them in `created`, so the preview and the month agree.
     for (const expense of created.expenses) await this.insertExpenseIn(tx, month, expense);
@@ -1035,9 +1145,13 @@ export class PostgresBudgetRepository implements BudgetRepository {
       .limit(1);
     const [previous] = prior ? await this.loadMonths(ex, eq(months.month, prior.month)) : [];
     const created = createMonthData(month, settings.topics, carrySource(previous, computeMonthSummary));
-    // A month that does not exist yet still shows the instalments it will be charged, so the
-    // preview never changes the moment something is written to it.
-    return { ...created, expenses: await this.installmentExpensesFor(ex, month) };
+    // A month that does not exist yet still shows the instalments it will be charged and the
+    // incomes that repeat, so the preview never changes the moment something is written to it.
+    return {
+      ...created,
+      incomes: previous ? repeatedIncomes(previous.incomes, previous.month, month) : [],
+      expenses: await this.installmentExpensesFor(ex, month),
+    };
   }
 
   /** This user's months matching `filter` (all of them without one), oldest first, with their entries. */
@@ -1133,6 +1247,7 @@ export class PostgresBudgetRepository implements BudgetRepository {
       homeCardSizes: row.homeCardSizes,
       homeHidden: row.homeHidden,
       quickCategories: row.quickCategories,
+      fixedCostsEstimate: row.fixedCostsEstimate,
       tags: row.tags,
     };
   }
@@ -1175,6 +1290,9 @@ export class PostgresBudgetRepository implements BudgetRepository {
       ...(restoringBackup || settings.quickCategories !== undefined
         ? { quickCategories: settings.quickCategories ?? null }
         : {}),
+      ...(restoringBackup || settings.fixedCostsEstimate !== undefined
+        ? { fixedCostsEstimate: settings.fixedCostsEstimate || null }
+        : {}),
       ...(restoringBackup && settings.onboardingCompleted !== undefined
         ? { onboardingCompleted: settings.onboardingCompleted }
         : {}),
@@ -1216,6 +1334,7 @@ export class PostgresBudgetRepository implements BudgetRepository {
         date: income.date || null,
         topicId: income.topicId || null,
         tagIds: cleanTagIds(income.tagIds, incomeTags),
+        repeatId: income.repeatId ?? null,
         position,
       })),
     );

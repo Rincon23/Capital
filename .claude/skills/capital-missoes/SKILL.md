@@ -45,6 +45,8 @@ na faixa e no card de Missões da bandeja.
 - O XP do dia vem só do botão **Resgatar** (`claimDay`, chave antiga `open-app`); abrir o app não dá.
 - Missão de módulo restrito só existe para quem tem acesso; "Conhecer" de restrito nunca dá XP.
   A conta modelo não ganha XP. "Apagar todos os dados" zera o XP.
+- **"Salvo" primeiro, XP depois, nível por último**: o aviso do XP entra na fila (`queued`) e o cartão
+  de nível espera não haver aviso nem folha aberta (`isQuiet`, `hasOpenSheet`).
 - O "+N XP" voa do último toque até a árvore quando ela está na tela; senão, um aviso. A barra só
   enche e o cartão de nível só aparece quando o XP chega.
 - Nada abre sozinho; nenhuma tela extra ao abrir o app (não pode atrasar a abertura).

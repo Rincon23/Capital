@@ -48,6 +48,7 @@ import {
 } from '../budget/reserve';
 import { round2 } from '../budget/money';
 import { isModuleOn } from '../modules';
+import { zonedMoment } from '../reminders';
 import type {
   CardBillPayment,
   CardSettings as CardNoticeSettings,
@@ -220,6 +221,7 @@ export class PostgresWalletRepository implements WalletRepository {
       ...(row.installmentCount ? { installmentCount: row.installmentCount } : {}),
       ...(row.installmentAccounting ? { installmentAccounting: row.installmentAccounting } : {}),
       ...(row.dueDay ? { dueDay: row.dueDay } : {}),
+      createdOn: zonedMoment(row.createdAt).date,
       ...(row.tagIds.length > 0 ? { tagIds: row.tagIds } : {}),
     }));
   }

@@ -169,6 +169,7 @@ export const settingsSchema = z.object({
     .max(MAX_TOPICS + 4)
     .nullable()
     .optional(),
+  fixedCostsEstimate: z.number().finite().min(0).max(1_000_000_000).nullable().optional(),
   // Read only from a backup: an ordinary save never changes the tags (see `saveTag`).
   tags: z
     .array(tagSchema)
@@ -184,6 +185,8 @@ export const incomeSchema = z.object({
   topicId: z.preprocess(absentAsUndefined, z.string().max(100).optional()),
   // Absent (an older client) keeps the tags the income already has.
   tagIds: tagIdsSchema.optional(),
+  /** Null: it does not repeat (any more). Absent (an older client) leaves that as it was. */
+  repeatId: z.string().min(1).max(80).nullable().optional(),
 });
 
 const categoryKindSchema = z.enum(['topic', 'fixedCost', 'unforeseen', 'reimbursable', 'uncounted']);

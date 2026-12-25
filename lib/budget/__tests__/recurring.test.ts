@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
   DEFAULT_RECURRING_SETTINGS,
+  fixedCostsStillExpected,
   launchesFromPlans,
+  nextRecurringDueDate,
   pendingBillsByTopic,
   recurringChecklist,
   recurringDueDate,
@@ -27,6 +29,49 @@ describe('dia do vencimento', () => {
     expect(recurringDueDate('2026-02', 31)).toBe('2026-02-28');
     expect(recurringDueDate('2028-02', 30)).toBe('2028-02-29');
     expect(recurringDueDate('2026-04', 31)).toBe('2026-04-30');
+  });
+});
+
+describe('conta cadastrada depois do vencimento do mês', () => {
+  const late = { ...bill('Aluguel', 1000, 5), createdOn: '2026-12-25' };
+
+  it('não aparece como vencida nem gera aviso de atraso; no mês seguinte volta ao normal', () => {
+    const [now] = recurringChecklist([late], [], '2026-12', '2026-12-25').pending;
+    expect(now.daysUntilDue).toBeNull();
+    expect(recurringDueLabel(now)).toBe('todo dia 5');
+    const days = recurringNoticeDays([late], [], DEFAULT_RECURRING_SETTINGS, '2027-01');
+    expect(days.map((day) => day.date)).toEqual(['2027-01-05', '2027-01-06', '2027-01-07', '2027-01-08']);
+    const [then] = recurringChecklist([late], [], '2027-01', '2027-01-07').pending;
+    expect(recurringDueLabel(then)).toBe('venceu dia 5');
+  });
+
+  it('o próximo vencimento é o deste mês ou o do seguinte', () => {
+    expect(nextRecurringDueDate(5, '2026-12-25')).toBe('2027-01-05');
+    expect(nextRecurringDueDate(25, '2026-12-25')).toBe('2026-12-25');
+    expect(nextRecurringDueDate(31, '2026-02-10')).toBe('2026-02-28');
+  });
+});
+
+describe('custos fixos ditos nas perguntas de Categorias', () => {
+  const pending = (...items: RecurringExpense[]) => items.map((item) => ({ item }));
+
+  it('contam até serem lançados ou cadastrados, e nunca duas vezes', () => {
+    expect(fixedCostsStillExpected(1000, 0, [])).toBe(1000);
+    expect(fixedCostsStillExpected(1000, 55, [])).toBe(945);
+    expect(fixedCostsStillExpected(1000, 55, pending(bill('Luz', 200)))).toBe(745);
+    expect(fixedCostsStillExpected(1000, 55, pending(bill('Aluguel', 1000)))).toBe(0);
+    expect(fixedCostsStillExpected(null, 55, [])).toBe(0);
+  });
+
+  it('são divididos pelas % como os custos fixos', () => {
+    const topics = [
+      { topicId: 'prazeres', targetPct: 0.2 },
+      { topicId: 'metas', targetPct: 0.8 },
+    ];
+    expect(Object.fromEntries(pendingBillsByTopic([], topics, '2026-12-24', [], 945))).toEqual({
+      prazeres: 189,
+      metas: 756,
+    });
   });
 });
 

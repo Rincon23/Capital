@@ -10,6 +10,7 @@ import { isModuleOn } from '@/lib/modules';
 import {
   expenseDayLabel,
   expenseListDate,
+  fixedCostsStillExpected,
   formatBRL,
   formatMonthLabel,
   formatPct,
@@ -68,7 +69,15 @@ function CategoryDetail({ topicId }: { topicId: string }) {
             topic={topic}
             investing={investing}
             billsShare={
-              bills ? pendingBillsByTopic(bills.pending, summary.topics, bills.today, bills.cards).get(topicId) : 0
+              bills
+                ? pendingBillsByTopic(
+                    bills.pending,
+                    summary.topics,
+                    bills.today,
+                    bills.cards,
+                    fixedCostsStillExpected(settings?.fixedCostsEstimate, summary.fixedTotal, bills.pending),
+                  ).get(topicId)
+                : 0
             }
           />
         </div>

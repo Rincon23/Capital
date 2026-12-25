@@ -158,6 +158,12 @@ export interface BudgetSettings {
    */
   quickCategories?: QuickCategoryKey[] | null;
   /**
+   * How much the person said their fixed costs add up to in a month (the questions of Categorias).
+   * Until they are launched or registered in "Contas do mês", it still counts in "Depois das
+   * contas". Null or absent: they did not say.
+   */
+  fixedCostsEstimate?: number | null;
+  /**
    * The tags the person made, for expenses and for incomes (see `Tag`). Absent in older data, which
    * simply has none. Changed only through the tag operations (lib/storage/tags.ts), never by an
    * ordinary save of the settings.
@@ -196,6 +202,12 @@ export interface Income {
   topicId?: string;
   /** Ids of its tags (of kind 'income'). Absent or empty: none. */
   tagIds?: string[];
+  /**
+   * "Repete todo mês": the series this income belongs to (the id of the first one), shared by its
+   * copies in the other months (lib/budget/incomes.ts). Null or absent: it does not repeat — but in
+   * what is sent to be saved, absent means "as it was" (an older client does not know about it).
+   */
+  repeatId?: string | null;
 }
 
 /**
@@ -336,6 +348,8 @@ export interface RecurringExpense {
   dueDay?: number;
   /** Tags the expense launched from it is born with; changing them leaves past launches alone. */
   tagIds?: string[];
+  /** The day it was registered; only read. A due day from before that is not a bill gone late. */
+  createdOn?: string;
 }
 
 /**

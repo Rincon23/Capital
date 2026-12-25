@@ -2,7 +2,7 @@ import { computeProportionalFixed } from './calculations';
 import { round2, sum } from './money';
 import { addDays, daysBetween, nextChargeDate } from './cards';
 import { chargeAmount } from './installments';
-import { previousMonth } from './date';
+import { previousMonth, shiftMonth } from './date';
 import type { CreditCard, InstallmentPlan, Month, RecurringExpense, RecurringSettings } from './types';
 
 /**
@@ -58,7 +58,10 @@ export interface RecurringStatus {
   item: RecurringExpense;
   /** When it falls due in the month on screen; null when the person did not say. */
   dueDate: string | null;
-  /** Days from today to `dueDate` (negative: late); null without a due day. */
+  /**
+   * Days from today to `dueDate` (negative: late); null without a due day, and when that day had
+   * already gone by when the bill was registered: nobody knows if it was paid, so it is not late.
+   */
   daysUntilDue: number | null;
   /** The day it was launched in this month, or null while it is still to launch. */
   launchedOn: string | null;
@@ -73,6 +76,18 @@ export interface RecurringChecklist {
   pendingTotal: number;
   /** What every template adds up to. */
   total: number;
+}
+
+/** Whether the bill was only registered after this due date had gone by. */
+function dueBeforeRegistered(item: RecurringExpense, dueDate: string): boolean {
+  return Boolean(item.createdOn && dueDate < item.createdOn);
+}
+
+/** The next day a bill falls due, today included: the one the next notice is for. */
+export function nextRecurringDueDate(dueDay: number, today: string): string {
+  const month = today.slice(0, 7);
+  const due = recurringDueDate(month, dueDay);
+  return due >= today ? due : recurringDueDate(shiftMonth(month, 1), dueDay);
 }
 
 /** Where each template of `month` stands, as of `today`. */
@@ -94,7 +109,7 @@ export function recurringChecklist(
     return {
       item,
       dueDate,
-      daysUntilDue: dueDate ? daysBetween(today, dueDate) : null,
+      daysUntilDue: dueDate && !dueBeforeRegistered(item, dueDate) ? daysBetween(today, dueDate) : null,
       launchedOn: launchedOn.get(item.id) ?? null,
     };
   });
@@ -141,10 +156,12 @@ export function pendingBillsByTopic(
   topics: { topicId: string; targetPct: number }[],
   today: string,
   cards: CreditCard[] = [],
+  /** Fixed costs still expected besides those bills (see `fixedCostsStillExpected`). */
+  expected = 0,
 ): Map<string, number> {
   const totalOf = (matches: (item: RecurringExpense) => boolean) =>
     sum(pending.filter(({ item }) => matches(item)).map(({ item }) => countsNow(item, today, cards)));
-  const fixed = totalOf((item) => item.categoryKind === 'fixedCost');
+  const fixed = totalOf((item) => item.categoryKind === 'fixedCost') + expected;
   const unforeseen = totalOf((item) => item.categoryKind === 'unforeseen');
   return new Map(
     topics.map(({ topicId, targetPct }) => {
@@ -154,10 +171,31 @@ export function pendingBillsByTopic(
   );
 }
 
-/** "vence hoje", "venceu dia 5", "vence dia 10" — how a pending bill's day reads in the list. */
+/**
+ * What is left of the fixed costs the person said they have in a month (`fixedCostsEstimate`), once
+ * the ones already launched and the bills still to launch are taken out: money that will still go,
+ * though nobody registered the bill. Zero when those already reach what they said.
+ */
+export function fixedCostsStillExpected(
+  estimate: number | null | undefined,
+  launched: number,
+  pending: Pick<RecurringStatus, 'item'>[],
+): number {
+  if (!estimate) return 0;
+  const registered = sum(
+    pending.filter(({ item }) => item.categoryKind === 'fixedCost').map(({ item }) => item.amount),
+  );
+  return Math.max(0, round2(estimate - launched - registered));
+}
+
+/**
+ * "vence hoje", "venceu dia 5", "vence dia 10" — how a pending bill's day reads in the list; "todo
+ * dia 5" when that day had gone by before the bill was registered.
+ */
 export function recurringDueLabel(status: Pick<RecurringStatus, 'dueDate' | 'daysUntilDue'>): string | null {
-  if (status.dueDate === null || status.daysUntilDue === null) return null;
+  if (status.dueDate === null) return null;
   const day = Number(status.dueDate.slice(8, 10));
+  if (status.daysUntilDue === null) return `todo dia ${day}`;
   if (status.daysUntilDue === 0) return 'vence hoje';
   if (status.daysUntilDue === 1) return 'vence amanhã';
   if (status.daysUntilDue < 0) return `venceu dia ${day}`;
@@ -193,6 +231,7 @@ export function recurringNoticeDays(
     for (const item of items) {
       if (!item.dueDay || launched.has(`${item.id}:${competence}`)) continue;
       const dueDate = recurringDueDate(competence, item.dueDay);
+      if (dueBeforeRegistered(item, dueDate)) continue;
       days.push({ item, month: competence, dueDate, kind: 'due', date: dueDate });
       if (!settings.repeatUntilLaunched) continue;
       for (let late = 1; late <= RECURRING_LATE_NOTICE_DAYS; late += 1) {

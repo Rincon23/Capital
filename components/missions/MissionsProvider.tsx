@@ -22,6 +22,7 @@ import { DATA_CHANGED_EVENT } from '@/lib/storage/apiClient';
 import { checkMissions } from '@/lib/storage/missions';
 import { useTour } from '@/components/modules/tour/TourProvider';
 import { useSettings } from '@/components/providers/SettingsProvider';
+import { hasOpenSheet } from '@/components/ui/sheetHistory';
 import { useToast } from '@/components/ui/Toast';
 import { LevelUpCard } from './LevelUpCard';
 import { WelcomeCard } from './WelcomeCard';
@@ -53,6 +54,9 @@ const MissionsContext = createContext<MissionsContextValue | null>(null);
 /** How long after a save the missions are checked: a burst of saves becomes one check. */
 const AFTER_SAVE_MS = 700;
 
+/** How often a new level looks whether it can come up without covering anything. */
+const LEVEL_RETRY_MS = 400;
+
 /** The dismissed notice that says the account already had its welcome. */
 const WELCOME_NOTICE = 'welcome:missions';
 
@@ -68,13 +72,14 @@ const installed = () =>
  * opens, when it comes back to the screen, after anything is saved, on every screen visited and on
  * "Resgatar" (the XP of the day) — the server gives the XP, once per period. What was just earned
  * flies as "+30 XP" from where the person tapped into the tree of the Missões bar, when the tree is
- * on screen (xpFlight.ts), or else shows as a toast ("+30 XP · Lançar um gasto"); a new level as a
- * card with its name (held until the person leaves, on a screen that asks for it), and the very first open of a new account as the welcome (WelcomeCard), once
- * per account.
+ * on screen (xpFlight.ts), or else shows as a toast ("+30 XP · Lançar um gasto") that waits for the
+ * answer to what they did ("Mercado salvo") to be read; a new level as a card with its name, after
+ * both (and held until the person leaves, on a screen that asks for it); and the very first open of
+ * a new account as the welcome (WelcomeCard), once per account.
  */
 export function MissionsProvider({ children }: { children: ReactNode }) {
   const pathname = usePathname();
-  const { showToast } = useToast();
+  const { showToast, isQuiet } = useToast();
   const { isTourActive } = useTour();
   const { settings, saveSettings } = useSettings();
   const [status, setStatus] = useState<MissionsStatus | null>(null);
@@ -93,19 +98,38 @@ export function MissionsProvider({ children }: { children: ReactNode }) {
   /** `holdLevelUp` was asked on this screen, and the level that is waiting for the person to leave it. */
   const held = useRef(false);
   const waiting = useRef<LevelProgress | null>(null);
+  const levelTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(
+    () => () => {
+      if (levelTimer.current) clearTimeout(levelTimer.current);
+    },
+    [],
+  );
 
-  /** "Você subiu de nível", now or, on a screen that asked to hold it, when the person leaves. */
-  const announce = useCallback((level: LevelProgress) => {
-    if (held.current) waiting.current = level;
-    else setLevelUp(level);
-  }, []);
+  /**
+   * "Você subiu de nível": once what the person did has been answered ("Mercado salvo", and its XP)
+   * and nothing is open that it would cover; on a screen that asked to hold it, when they leave.
+   */
+  const announce = useCallback(
+    (level: LevelProgress) => {
+      const show = () => {
+        if (held.current) waiting.current = level;
+        else if (!isQuiet() || hasOpenSheet() || isTourActive()) {
+          if (levelTimer.current) clearTimeout(levelTimer.current);
+          levelTimer.current = setTimeout(show, LEVEL_RETRY_MS);
+        } else setLevelUp(level);
+      };
+      show();
+    },
+    [isQuiet, isTourActive],
+  );
 
   /** A toast waits while a spotlight is up: it would cover the very button being pointed at. */
   const toast = useCallback(
     (message: string) => {
       const show = (tries: number) => {
         if (isTourActive() && tries > 0) setTimeout(() => show(tries - 1), 500);
-        else showToast(message, 'success');
+        else showToast(message, 'success', { queued: true });
       };
       show(60);
     },

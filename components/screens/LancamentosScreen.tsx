@@ -516,11 +516,12 @@ function Lancamentos({
                     >
                       <span className="min-w-0">
                         <span className="text-foreground block truncate font-medium">{income.source}</span>
-                        {(income.date || income.topicId || (income.tagIds?.length ?? 0) > 0) && (
+                        {(income.date || income.repeatId || income.topicId || (income.tagIds?.length ?? 0) > 0) && (
                           <span className="text-muted flex flex-wrap items-center gap-x-1 text-xs">
                             <span>
                               {[
                                 income.date && formatDate(income.date),
+                                income.repeatId && 'todo mês',
                                 income.topicId && `Só ${topicName(settings.topics, income.topicId)}`,
                               ]
                                 .filter(Boolean)

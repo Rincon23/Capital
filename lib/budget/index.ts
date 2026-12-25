@@ -19,3 +19,4 @@ export * from './id';
 export * from './date';
 export * from './feedback';
 export * from './recurring';
+export * from './incomes';

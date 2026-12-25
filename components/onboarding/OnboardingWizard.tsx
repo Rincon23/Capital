@@ -47,7 +47,8 @@ interface OnboardingWizardProps {
  * The questions that set up the categories (on the first visit to Categorias and from "Ajustar as
  * %"), one at a time, each with an example: the income; the fixed costs; the unforeseen costs; and
  * the percentages, each category with what it is for and a live preview of its limit. The two
- * costs are estimates for that preview only — nothing is launched. The four categories are always
+ * costs are estimates — nothing is launched —; the fixed ones also stay in the settings, for what
+ * "Depois das contas" takes off until the bills are launched. The four categories are always
  * the same (see CategoriesSettings): only their % change here.
  */
 export function OnboardingWizard({
@@ -63,7 +64,10 @@ export function OnboardingWizard({
   const [step, setStep] = useState(startAtPercentages ? TOTAL_STEPS : 1);
   const [income, setIncome] = useState('');
   const [registerIncome, setRegisterIncome] = useState(true);
-  const [fixedCosts, setFixedCosts] = useState('');
+  const [fixedTold] = useState(settings.fixedCostsEstimate ?? 0);
+  const [fixedCosts, setFixedCosts] = useState(fixedTold > 0 ? amountToInputValue(fixedTold) : '');
+  /** Only a typed total is what the person says they have; blank takes back what they had said. */
+  const [fixedTyped, setFixedTyped] = useState(false);
   const [unforeseen, setUnforeseen] = useState(() => {
     const stored = getUnforeseenEstimate();
     return stored ? amountToInputValue(stored) : '';
@@ -88,7 +92,7 @@ export function OnboardingWizard({
       const fixedTotal = sum(
         data.expenses.filter((e) => e.categoryKind === 'fixedCost').map((e) => e.amount),
       );
-      if (fixedTotal > 0) setFixedCosts(amountToInputValue(fixedTotal));
+      if (fixedTotal > fixedTold) setFixedCosts(amountToInputValue(fixedTotal));
       // The month never ends with less than what already happened: the estimate counts while it is
       // the larger of the two.
       const unforeseenTotal = sum(
@@ -99,7 +103,7 @@ export function OnboardingWizard({
     return () => {
       active = false;
     };
-  }, []);
+  }, [fixedTold]);
 
   const activeTopics = activeTopicsOf(topics);
   const validation = validateTopicPercentages(topics);
@@ -123,16 +127,19 @@ export function OnboardingWizard({
       await saveSettings({
         ...settings,
         topics,
+        ...(fixedTyped ? { fixedCostsEstimate: parseAmountInput(fixedCosts) || null } : {}),
       });
 
       const month = currentMonthKey();
       const parsedIncome = parseAmountInput(income);
       if (registerIncome && parsedIncome > 0) {
+        const id = createId();
         await budgetRepository.saveIncome(month, {
-          id: createId(),
+          id,
           source: 'Renda mensal',
           amount: parsedIncome,
           date: `${month}-01`,
+          repeatId: id,
         });
       }
 
@@ -173,7 +180,7 @@ export function OnboardingWizard({
             onChange={(e) => setRegisterIncome(e.target.checked)}
             className="border-border h-5 w-5 rounded"
           />
-          Lançar como renda de {formatMonthName(currentMonthKey()).toLowerCase()}
+          Lançar como renda todo mês, a partir de {formatMonthName(currentMonthKey()).toLowerCase()}
         </label>
       </OnboardingScreen>
     );
@@ -202,7 +209,15 @@ export function OnboardingWizard({
             <h1 className="text-foreground text-xl font-bold">Quanto são seus custos fixos por mês?</h1>
           </InfoTip>
         </div>
-        <AmountInput value={fixedCosts} onChange={setFixedCosts} autoFocus label="Custos fixos por mês" />
+        <AmountInput
+          value={fixedCosts}
+          onChange={(value) => {
+            setFixedTyped(true);
+            setFixedCosts(value);
+          }}
+          autoFocus
+          label="Custos fixos por mês"
+        />
         <EstimateNote />
       </OnboardingScreen>
     );
@@ -310,7 +325,9 @@ export function OnboardingWizard({
           limits of the screen right after are no surprise. */}
       {fixedTotal + unforeseenTotal > 0 && (
         <p className="text-muted mt-3 text-xs">
-          Na tela, os limites começam maiores e caem conforme você lançar esses custos.
+          {fixedTotal > 0
+            ? 'Na tela, "Depois das contas" já tira os custos fixos que você ainda não lançou.'
+            : 'Na tela, os limites começam maiores e caem conforme você lançar esses custos.'}
         </p>
       )}
       <p className={`mt-3 text-sm font-medium ${validation.valid ? 'text-success' : 'text-danger'}`}>

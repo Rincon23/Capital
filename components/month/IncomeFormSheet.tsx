@@ -18,6 +18,7 @@ import { AmountInput } from '@/components/ui/AmountInput';
 import { BottomSheet } from '@/components/ui/BottomSheet';
 import { Chip } from '@/components/ui/Chip';
 import { useConfirm } from '@/components/ui/ConfirmSheet';
+import { Switch } from '@/components/ui/Switch';
 import { TagPicker } from '@/components/tags/TagPicker';
 
 interface IncomeFormSheetProps {
@@ -53,6 +54,7 @@ export function IncomeFormSheet({
   const [amount, setAmount] = useState(initial ? amountToInputValue(initial.amount) : '');
   const [source, setSource] = useState(initial?.source ?? '');
   const [date, setDate] = useState(initial?.date ?? defaultDateForMonth(month));
+  const [repeating, setRepeating] = useState(Boolean(initial?.repeatId));
   const [oneTopic, setOneTopic] = useState(Boolean(initial?.topicId));
   const [topicId, setTopicId] = useState(initial?.topicId);
   const [tagIds, setTagIds] = useState<string[]>(initial?.tagIds ?? []);
@@ -97,13 +99,15 @@ export function IncomeFormSheet({
 
     setSaving(true);
     try {
+      const id = initial?.id ?? crypto.randomUUID();
       await onSave({
-        id: initial?.id ?? crypto.randomUUID(),
+        id,
         source: source.trim(),
         amount: parsedAmount,
         date,
         ...(target ? { topicId: target } : {}),
         tagIds,
+        repeatId: repeating ? (initial?.repeatId ?? id) : null,
       });
       onClose();
     } catch {
@@ -117,7 +121,9 @@ export function IncomeFormSheet({
     if (!initial || !onDelete) return;
     const confirmed = await confirm({
       title: `Excluir ${initial.source}?`,
-      message: `${formatBRL(initial.amount)} sai da renda de ${formatMonthName(month).toLowerCase()}.`,
+      message: initial.repeatId
+        ? `${formatBRL(initial.amount)} sai de ${formatMonthName(month).toLowerCase()} e não entra mais nos próximos meses.`
+        : `${formatBRL(initial.amount)} sai da renda de ${formatMonthName(month).toLowerCase()}.`,
       confirmLabel: 'Excluir',
       cancelLabel: 'Manter',
       destructive: true,
@@ -155,6 +161,14 @@ export function IncomeFormSheet({
               className="border-border bg-background text-foreground focus:ring-primary min-h-[44px] rounded-lg border px-3 py-2 text-base outline-none focus:ring-2"
             />
           </label>
+
+          <div className="flex min-h-[44px] items-center justify-between gap-3">
+            <div className="min-w-0">
+              <p className="text-foreground text-sm font-medium">Repete todo mês</p>
+              <p className="text-muted text-xs">Entra sozinha nos próximos meses.</p>
+            </div>
+            <Switch checked={repeating} onChange={setRepeating} label="Repete todo mês" disabled={tagsOnly} />
+          </div>
 
           {offerTopics && (
             <div>

@@ -195,6 +195,8 @@ export const budgetSettings = pgTable('budget_settings', {
   homeHidden: jsonb('home_hidden').$type<HomeWidgetKey[]>().notNull().default([]),
   /** The categories the expense form shows straight away; null means the default. */
   quickCategories: jsonb('quick_categories').$type<QuickCategoryKey[]>(),
+  /** What the person said their fixed costs add up to in a month; null when they did not. */
+  fixedCostsEstimate: numeric('fixed_costs_estimate', { mode: 'number' }),
   /** The tags of expenses and incomes (the `Tag` shape); they change no number. */
   tags: jsonb('tags').$type<Tag[]>().notNull().default([]),
   updatedAt: updatedAt(),
@@ -355,6 +357,8 @@ export const incomes = pgTable(
     topicId: text('topic_id'),
     /** Ids of its tags (`budget_settings.tags`, kind 'income'). */
     tagIds: jsonb('tag_ids').$type<string[]>().notNull().default([]),
+    /** "Repete todo mês": the series it belongs to, shared by its copies; null when it does not repeat. */
+    repeatId: text('repeat_id'),
     position: integer('position').notNull(),
     createdAt: createdAt(),
     updatedAt: updatedAt(),

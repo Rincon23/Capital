@@ -141,8 +141,9 @@ chave antiga `open-app`) e logo depois de qualquer gravação (`capital:data-cha
 tela (`components/missions/xpFlight.ts`): o "+30 XP" sai de onde a pessoa tocou (o Resgatar, o
 Salvar), faz uma curva com umas faíscas atrás e entra na árvore, que pula; a barra só enche quando
 ele chega. Fora da Início, com uma folha por cima ou com "menos movimento" no aparelho, aparece num
-aviso ("+30 XP · Lançar um gasto"), que espera o destaque de uma missão sair da tela. Um nível novo
-aparece num cartão com a árvore e o nome, depois que o XP chegou. Conta antiga ganha de uma vez o XP do que já tinha feito,
+aviso ("+30 XP · Lançar um gasto"), que espera o destaque de uma missão sair da tela e **vem sempre
+depois do "salvo"** do que a pessoa fez (`showToast(…, { queued: true })`). Um nível novo aparece num
+cartão com a árvore e o nome, depois do "salvo" e do XP, e nunca por cima de uma folha aberta. Conta antiga ganha de uma vez o XP do que já tinha feito,
 com um aviso só ("Você já tinha 340 XP · Muda"). "Apagar todos os dados" zera o XP.
 
 **Faixa e tela.** A faixa fica no topo da Início, embaixo da saudação (não é widget): a árvore e o
@@ -159,6 +160,11 @@ botão fecha); renda e gasto abrem o formulário ali mesmo na Início. Nada diss
   categoria, "Lançar gasto" e "Renda". Vazio, a lista diz o que fazer e traz o botão ("Lançar o
   primeiro gasto"). "Apagar os lançamentos de novembro" fica na engrenagem, não embaixo da lista.
   Sem ele não existe formulário de gasto.
+  **Renda que repete todo mês** (`incomes.repeat_id`, `lib/budget/incomes.ts`): com "Repete todo
+  mês" ligado no formulário, cada mês novo já nasce com ela, e ela aparece desde já nos meses que
+  ainda não existem. Mudar o valor vale daquele mês em diante; desligar ou excluir para a repetição
+  dali em diante, sem mexer nos meses anteriores. Num mês seguinte que já existia, só muda a cópia
+  em que ninguém mexeu à mão.
   **Custos Fixos e Imprevistos ficam na mesma aba**: são as duas categorias sem meta própria, as
   duas rateadas entre as categorias, e separá-las só obrigava a adivinhar em qual das duas o gasto
   tinha sido lançado; cada linha diz qual das duas é.
@@ -167,7 +173,10 @@ botão fecha); renda e gasto abrem o formulário ali mesmo na Início. Nada diss
   isso, você separou R$ X para investir", aqui e no card Lançamentos da Início); depois as quatro categorias, cada card com **uma coisa em destaque, a
   Sobra** (vira **Passou**, em vermelho, quando estoura), sobre a barra de quanto do limite já foi. Com
   contas do mês ainda não lançadas, uma linha diz "Depois das contas: R$ X" (a parte de cada
-  categoria), e o topo leva até elas: "Faltam R$ X em contas do mês". No card ("20% da renda" no canto; "Gastou R$ X" e
+  categoria), e o topo leva até elas: "Faltam R$ X em contas do mês". Os **custos fixos informados
+  nas perguntas** (`budget_settings.fixed_costs_estimate`) entram nessa conta enquanto não forem
+  lançados nem cadastrados como conta do mês, sem contar nada duas vezes
+  (`fixedCostsStillExpected`); aí o topo diz "Faltam R$ X em contas, pela sua previsão". No card ("20% da renda" no canto; "Gastou R$ X" e
   "Limite R$ Y" em letra pequena; o resto fica um toque adiante, no detalhe); depois custos fixos e
   imprevistos, com quanto cada categoria paga; e, no fim, fechar o mês. **Um mês só se fecha depois
   que acabou**: no mês de hoje (e nos seguintes) não existe botão, só a frase "Você fecha novembro
@@ -215,7 +224,10 @@ botão fecha); renda e gasto abrem o formulário ali mesmo na Início. Nada diss
     vencer primeiro ("vence dia 10", "vence hoje", "venceu dia 5" em vermelho), e as **Já
     lançadas**, com o dia. O mês troca deslizando, como na fatura do Cartão. Cada conta pode ter um
     **dia do vencimento** (`recurring_expenses.due_day`, 1–31, 29–31 caem no último dia dos meses
-    curtos), opcional como tudo: "Não informar" é a primeira opção.
+    curtos), opcional como tudo: "Não informar" é a primeira opção. Embaixo dele o formulário diz
+    **quando o app vai avisar**, ou por que não vai, com o botão para ativar as notificações ali
+    mesmo (`BillNoticeHint`). Conta cadastrada depois do vencimento do mês não aparece como vencida
+    nem gera aviso de atraso: diz só "todo dia 5", e o aviso ao salvar traz o próximo vencimento.
     "Lançar" abre o **mesmo formulário de gasto de sempre**, já preenchido e com a data de hoje, no
     mês que está na tela — inclusive com "À vista / Parcelado" quando a conta é paga no cartão,
     porque lançar é lançar uma compra nova como qualquer outra. O gasto salvo aponta para a conta
@@ -883,8 +895,9 @@ Não há rodapé: a **Início** (`/mes/[mês]`) faz o papel da tela inicial de u
 - **Configuração das categorias** (`OnboardingWizard`: na primeira visita a Categorias e no botão
   "Ajustar as %"), **uma pergunta por tela, cada uma com um exemplo**: a renda; os custos fixos (a
   regra do custo fixo fica no ⓘ); os imprevistos; e as porcentagens, cada categoria com a descrição
-  dela embaixo do nome e o **Limite** que a % deixa. Os dois custos são só uma estimativa para essa
-  prévia: nada é lançado. Não há total somado das categorias. Na primeira visita o canto diz
+  dela embaixo do nome e o **Limite** que a % deixa. Os dois custos são só uma estimativa: nada é
+  lançado, mas os custos fixos ficam guardados para o "Depois das contas" da tela já nascer com eles.
+  A renda pode ser lançada dali, já se repetindo todo mês. Não há total somado das categorias. Na primeira visita o canto diz
   "Pular" (e leva para a Início); por "Ajustar as %" as perguntas abrem **direto nas %**, com a
   renda e os custos fixos do mês já preenchidos, "Voltar" chega nas outras e o canto diz "Fechar".
 - **"Fora do orçamento"** (`categoryKind: 'uncounted'`): ao lado das categorias, no formulário de
