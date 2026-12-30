@@ -19,6 +19,10 @@ export type BankReviewAction =
   | { action: 'income'; transactionIds: string[]; month: Month; income: Income }
   | { action: 'linked'; transactionIds: string[]; month: Month; entryId: string }
   | { action: 'reimbursed'; transactionIds: string[]; month: Month; expenseId: string }
+  /** "Foi um reembolso": creates the "Reembolso" the Pix pays back, already received. */
+  | { action: 'payback'; transactionIds: string[]; expense: Expense }
+  /** The same, taking the Pix's amount out of a purchase already entered (all of it: it becomes the "Reembolso"). */
+  | { action: 'paybackFrom'; transactionIds: string[]; month: Month; entryId: string; description: string }
   | { action: 'ignore'; transactionIds: string[] }
   | { action: 'restore'; transactionIds: string[] }
   | { action: 'link'; transactionIds: string[]; entries: { month: Month; entryId: string }[] }

@@ -102,7 +102,9 @@ type FormState =
       /** "Trocar por parcelado": the expense entered "à vista" the plan takes the place of. */
       replaces?: { month: Month; entryId: string };
     }
-  | { kind: 'income'; item: ReviewItem; initial: Income };
+  | { kind: 'income'; item: ReviewItem; initial: Income }
+  /** "Foi um reembolso": the purchase a Pix received pays back, not in the Capital yet. */
+  | { kind: 'payback'; item: ReviewItem; draft: Partial<Expense> };
 
 const primaryButton =
   'bg-primary text-primary-foreground flex min-h-[44px] flex-1 items-center justify-center rounded-lg px-3 text-sm font-semibold disabled:opacity-50';
@@ -148,6 +150,8 @@ function Review() {
   const [notReceived, setNotReceived] = useState<Set<string>>(() => new Set());
   /** "Procurar nos gastos": the bank line being tied by hand to something entered in the month. */
   const [searching, setSearching] = useState<ReviewItem | null>(null);
+  /** "Foi um reembolso": the Pix whose purchase is being chosen. */
+  const [paying, setPaying] = useState<ReviewItem | null>(null);
   /** The Capital card a link from the Cartão asks for (`?cartao=`): its block comes into view. */
   const focusCard = params.get('cartao');
 
@@ -190,6 +194,7 @@ function Review() {
   // Where what was missing from a payback goes (the person may have renamed it).
   const unforeseenLabel = specialCategoryLabel('unforeseen', settings.specialCategories);
   const budgetOn = isModuleOn(settings, 'budget');
+  const reimbursableOn = isModuleOn(settings, 'reimbursable');
 
   /** Sends a decision; errors go back to whoever asked (a form shows them, a tap toasts them). */
   async function send(action: BankReviewAction) {
@@ -254,6 +259,24 @@ function Review() {
     if (item.kind === 'income') setForm({ kind: 'income', item, initial: incomeOf(item) });
     else if (item.kind === 'plan' && cardOn) setForm({ kind: 'plan', item, draft: planOf(item) });
     else setForm({ kind: 'expense', item, draft: draftOf(item) });
+  }
+
+  const payerOf = (item: ReviewItem) => item.counterpart ?? (item.payer ? tidyName(item.payer) : null);
+
+  /** "Foi um reembolso", not entered yet: the purchase made for whoever sent the Pix, to be checked and dated. */
+  function openPayback(item: ReviewItem) {
+    const who = payerOf(item);
+    setForm({
+      kind: 'payback',
+      item,
+      draft: {
+        description: who ? `Compra para ${who}` : '',
+        amount: item.amount,
+        date: item.date,
+        categoryKind: 'reimbursable',
+        source: 'import',
+      },
+    });
   }
 
   function launch(item: ReviewItem) {
@@ -496,6 +519,7 @@ function Review() {
                 }
                 onNotPayback={() => setNotPayback((current) => new Set(current).add(item.key))}
                 onLaunch={() => launch(item)}
+                onCreatePayback={item.kind === 'income' && reimbursableOn ? () => setPaying(item) : undefined}
                 onEdit={() => open(item)}
                 onIgnore={() => void tap(item, { action: 'ignore', transactionIds: item.transactionIds }, 'Ignorado.')}
                 onSame={() =>
@@ -758,6 +782,38 @@ function Review() {
         />
       )}
 
+      {paying && review && (
+        <PaybackSheet
+          item={paying}
+          purchases={review.entries.purchases}
+          cardName={cardName}
+          busy={busy !== null}
+          onClose={() => setPaying(null)}
+          onNew={() => {
+            setPaying(null);
+            openPayback(paying);
+          }}
+          onPick={(purchase) => {
+            const item = paying;
+            const who = payerOf(item);
+            setPaying(null);
+            void tap(
+              item,
+              {
+                action: 'paybackFrom',
+                transactionIds: item.transactionIds,
+                month: purchase.month,
+                entryId: purchase.id,
+                description: (who ? `${purchase.description} — ${who}` : purchase.description).slice(0, 120),
+              },
+              purchase.amount - item.amount < 0.005
+                ? `Pronto: “${purchase.description}” virou Reembolso já recebido.`
+                : `Pronto: ${formatBRL(item.amount)} de “${purchase.description}” viraram Reembolso já recebido.`,
+            );
+          }}
+        />
+      )}
+
       {form?.kind === 'expense' && (
         <ExpenseFormSheet
           month={(form.draft.date ?? form.item.date).slice(0, 7)}
@@ -776,6 +832,26 @@ function Review() {
               expense: { ...expense, source: 'import' },
             });
             showToast('Gasto lançado.');
+          }}
+        />
+      )}
+
+      {form?.kind === 'payback' && (
+        <ExpenseFormSheet
+          // The day of the purchase says the month: no "conta em outro mês" for the one it was made in.
+          month={form.item.date.slice(0, 7)}
+          topics={settings.topics}
+          specialCategories={settings.specialCategories}
+          reimbursableEnabled
+          cardEnabled={cardOn}
+          draft={form.draft}
+          title="A compra que você fez"
+          hideCategory
+          note="Coloque a data da compra. Ela entra como Reembolso já recebido e não conta como gasto seu."
+          onClose={() => setForm(null)}
+          onSave={async (expense) => {
+            await send({ action: 'payback', transactionIds: form.item.transactionIds, expense });
+            showToast('Reembolso criado e já recebido.');
           }}
         />
       )}
@@ -1074,6 +1150,118 @@ function SearchSheet({
   );
 }
 
+/**
+ * "Foi um reembolso": which purchase the Pix pays back. One already entered gives up the Pix's
+ * amount (a card purchase can be part the person's, part a friend's), or a new one is created.
+ */
+function PaybackSheet({
+  item,
+  purchases,
+  cardName,
+  busy,
+  onClose,
+  onNew,
+  onPick,
+}: {
+  item: ReviewItem;
+  purchases: ReviewEntry[];
+  cardName: (id: string | null) => string;
+  busy: boolean;
+  onClose: () => void;
+  onNew: () => void;
+  onPick: (purchase: ReviewEntry) => void;
+}) {
+  const [query, setQuery] = useState('');
+  const [picked, setPicked] = useState<string | null>(null);
+  // Bought on the Pix's day or before, and at least as much as it.
+  const possible = purchases.filter(
+    (entry) => entry.amount >= item.amount - 0.005 && (!entry.date || entry.date <= item.date),
+  );
+  const wanted = foldText(query.trim());
+  const shown = possible.filter(
+    (entry) => !wanted || foldText(entry.description).includes(wanted) || formatBRL(entry.amount).includes(query.trim()),
+  );
+  const chosen = shown.find((entry) => entry.id === picked);
+  const rest = chosen ? chosen.amount - item.amount : 0;
+  return (
+    <BottomSheet open title="De qual compra é?" onClose={onClose} confirmDiscard={false}>
+      <div className="flex flex-col gap-3">
+        <div className="bg-background flex items-center justify-between gap-3 rounded-xl px-3 py-2 text-sm">
+          <span className="text-foreground min-w-0 truncate font-medium">{lineTitle(item)}</span>
+          <span className="text-success shrink-0 font-semibold tabular-nums">{formatBRL(item.amount)}</span>
+        </div>
+        <button type="button" disabled={busy} onClick={onNew} className={quietButton}>
+          Ainda não lancei a compra
+        </button>
+        {possible.length > 0 && (
+          <>
+            <p className="text-muted text-sm">Ou escolha a compra. Pode ser só uma parte dela.</p>
+            <input
+              type="search"
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              placeholder="Buscar pela descrição ou valor"
+              className="border-border bg-background text-foreground focus:ring-primary min-h-[44px] w-full rounded-lg border px-3 text-base outline-none focus:ring-2"
+            />
+            {shown.length === 0 && <p className="text-muted py-4 text-center text-sm">Nada com “{query.trim()}”.</p>}
+            <ul className="divide-border flex flex-col divide-y">
+              {shown.map((entry) => (
+                <li key={entry.id}>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    aria-pressed={picked === entry.id}
+                    onClick={() => setPicked(entry.id)}
+                    className={`flex min-h-[52px] w-full items-center gap-3 rounded-lg px-2 py-2 text-left text-sm ${
+                      picked === entry.id ? 'bg-primary/10' : 'hover:bg-background'
+                    }`}
+                  >
+                    <span className="min-w-0 flex-1">
+                      <span className="text-foreground block truncate">{entry.description}</span>
+                      <span className="text-muted block truncate text-xs">
+                        {[
+                          entry.date ? formatDayMonth(entry.date) : null,
+                          entry.reimbursable
+                            ? 'Reembolso'
+                            : entry.onCard
+                              ? entry.cardId
+                                ? cardName(entry.cardId)
+                                : 'cartão não informado'
+                              : 'Pix/débito',
+                        ]
+                          .filter(Boolean)
+                          .join(' · ')}
+                      </span>
+                    </span>
+                    <span className="text-foreground shrink-0 tabular-nums">{formatBRL(entry.amount)}</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </>
+        )}
+        {chosen && (
+          <div className="bg-card border-border sticky bottom-0 -mx-4 flex flex-col gap-2 border-t px-4 pt-3 pb-1">
+            <p className="text-muted text-center text-xs">
+              {rest < 0.005
+                ? 'A compra inteira vira Reembolso já recebido.'
+                : `${formatBRL(item.amount)} viram Reembolso já recebido. Os outros ${formatBRL(rest)} ficam como estão.`}
+            </p>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => onPick(chosen)}
+              className="bg-primary text-primary-foreground flex min-h-[44px] items-center justify-center rounded-lg px-3 text-sm font-semibold disabled:opacity-50"
+            >
+              {rest < 0.005 ? 'É esta' : `Separar ${formatBRL(item.amount)}`}
+            </button>
+          </div>
+        )}
+      </div>
+    </BottomSheet>
+  );
+}
+
 /** What a line is: a Pix says who it came from or went to ("Pix de Ana Lima"), when a bank said it. */
 function lineTitle(item: ReviewItem): string {
   if (!item.counterpart) return entryDescription(item.description);
@@ -1183,6 +1371,7 @@ function ReviewRow({
   onPayback,
   onNotPayback,
   onLaunch,
+  onCreatePayback,
   onEdit,
   onIgnore,
   onSame,
@@ -1219,6 +1408,8 @@ function ReviewRow({
   onPayback: (option: PaybackOption) => void;
   onNotPayback: () => void;
   onLaunch: () => void;
+  /** "Foi um reembolso" (money in, with the module on): creates the purchase it pays back. */
+  onCreatePayback?: () => void;
   onEdit: () => void;
   onIgnore: () => void;
   onSame: () => void;
@@ -1446,7 +1637,7 @@ function ReviewRow({
           </div>
         </div>
       ) : (
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
           <button type="button" disabled={busy} onClick={onLaunch} className={primaryButton}>
             {launchLabel}
           </button>
@@ -1460,6 +1651,11 @@ function ReviewRow({
             <Pencil aria-hidden className="h-4 w-4" />
             Editar
           </button>
+          {onCreatePayback && (
+            <button type="button" disabled={busy} onClick={onCreatePayback} className={`${quietButton} w-full`}>
+              Foi um reembolso
+            </button>
+          )}
         </div>
       )}
 

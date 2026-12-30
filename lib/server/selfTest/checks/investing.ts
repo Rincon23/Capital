@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { count, eq } from 'drizzle-orm';
-import { buildReview } from '../../banks/review';
+import { applyReviewAction, buildReview } from '../../banks/review';
 import type { StoredTransaction } from '../../banks/repository';
 import { bankConnections, bankKeys } from '../../db/schema';
 import { lastRun } from '../../jobRuns';
@@ -85,6 +85,19 @@ export const banksChecks: SelfCheck[] = [
         );
         const leftOut = review.expenses.leftOut.find((item) => item.key === billPayment.transactionId);
         expectEqual(leftOut?.leftOut?.reason, 'bill_payment', 'Pagamento de fatura (fica de fora sozinho)');
+
+        // "Foi um reembolso": the Pix creates the purchase it pays back, already received.
+        await applyReviewAction(
+          { banks, repo: budget, wallet },
+          {
+            action: 'payback',
+            transactionIds: [pix.transactionId],
+            expense: { id: 'autoteste-reembolso', categoryKind: 'reimbursable', description: 'Compra para João', amount: 50, date: today },
+          },
+        );
+        const after = await buildReview({ banks, repo: budget, wallet }, { today });
+        expect(keys(after.incomes.matched).includes(pix.transactionId), 'O Pix não conferiu com o Reembolso criado.');
+        expectEqual((await budget.pendingReimbursables(today.slice(0, 7))).length, 0, 'Reembolsos em aberto');
       }),
   },
   {

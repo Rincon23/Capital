@@ -607,7 +607,12 @@ export interface BankReview {
   incomes: ReviewSide;
   cards: ReviewCard[];
   /** What the person entered in the month, to tie a bank line to by hand ("Procurar nos gastos"). */
-  entries: { expenses: ReviewEntry[]; incomes: ReviewEntry[] };
+  entries: {
+    expenses: ReviewEntry[];
+    incomes: ReviewEntry[];
+    /** What a Pix may pay back ("Foi um reembolso"): the month's purchases and the month before's. */
+    purchases: ReviewEntry[];
+  };
 }
 
 /** How many lines of a month still ask for a tap, for the bank screen, the Início and the Cartão. */

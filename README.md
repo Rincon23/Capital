@@ -763,7 +763,16 @@ que funciona sem abrir o app (token assinado, igual ao "Realizado" dos lembretes
         Depois, o valor mais perto; depois, o mais recente;
       - "É outro Reembolso" mostra os outros em aberto perto do valor, cada um com "É este";
       - "Marcar como recebido" usa o mesmo "Já me pagou" da tela do Reembolso; "É outra coisa"
-        volta a oferecer a renda. Nunca automático.
+        volta a oferecer a renda. Nunca automático;
+      - **"Foi um reembolso"** (em todo recebimento sem devolução sugerida) pergunta "De qual
+        compra é?":
+        - uma compra já lançada (do mês ou do anterior, sem as parceladas): o valor do Pix sai dela
+          como um Reembolso já recebido, na mesma data e cartão, e o resto fica como estava (ação
+          `paybackFrom`, `splitReimbursed`). Serve para uma compra só no cartão, parte de um amigo.
+          Se o Pix é a compra inteira, ela mesma vira o Reembolso. Mês fechado recusa;
+        - "Ainda não lancei a compra": o formulário já em Reembolso, com o valor do Pix e a data (a
+          pessoa põe a da compra); o gasto nasce recebido e ligado ao Pix (ação `payback`), com a
+          mesma distância e a mesma sobra/falta de cima.
   - **Reserva pelos bancos** (com Open Finance ligado, em "Onde está a sua reserva" › "Do banco" e
     na Investida › "+ Investimento" › "Do banco"; até 2026-12-06 ficava na engrenagem):
     - lista as contas e os investimentos de cada banco que ainda não estão na reserva. Nada vem

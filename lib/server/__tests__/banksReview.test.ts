@@ -861,6 +861,124 @@ describe("the month's check", () => {
     expect((await repo.pendingReimbursables(month)).map((pending) => pending.expense.id)).toEqual(['viagem']);
   });
 
+  it('"Foi um reembolso" creates the purchase already received, and the bank\'s purchase confers with it', async () => {
+    const { repo, banks, deps } = await newPerson();
+    await repo.saveSettings({ ...(await repo.getSettings()), modules: { expenses: true, reimbursable: true } });
+    await banks.upsertTransactions([
+      tx({ transactionId: 'pix-vini', amount: 16.11, type: 'CREDIT', paymentMethod: 'PIX', payerName: 'VINICIUS RODRIGUES' }),
+      tx({ transactionId: 'lanche', accountId: 'cartao', amount: 16.11, date: day(-6), description: 'LANCHE' }),
+    ]);
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date(`${TODAY}T15:00:00Z`) });
+    try {
+      await applyReviewAction(deps, {
+        action: 'payback',
+        transactionIds: ['pix-vini'],
+        expense: { id: 'compra-vini', categoryKind: 'reimbursable', description: 'Compra para Vinícius', amount: 16.11, date: day(-6) },
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(await outcomeOf('pix-vini')).toEqual({ outcome: 'reimbursed', entryId: 'compra-vini' });
+    expect(await repo.pendingReimbursables('2026-10')).toEqual([]);
+    const data = (await repo.getMonth('2026-10'))!;
+    expect(data.incomes).toEqual([]);
+    expect(data.expenses).toEqual([expect.objectContaining({ id: 'compra-vini', categoryKind: 'reimbursable', amount: 16.11 })]);
+    const review = await check(deps);
+    expect(review.incomes.matched[0]).toMatchObject({ key: 'pix-vini', match: { kind: 'decided', outcome: 'reimbursed' } });
+    expect(review.expenses.matched[0]).toMatchObject({ key: 'lanche', match: { kind: 'pair', entryId: 'compra-vini' } });
+  });
+
+  it('"Foi um reembolso" of a purchase in a closed month goes there; what is refused leaves nothing', async () => {
+    const { repo, banks, deps } = await newPerson();
+    await repo.saveSettings({ ...(await repo.getSettings()), modules: { expenses: true, reimbursable: true } });
+    await repo.saveExpense('2026-09', { id: 'outro', categoryKind: 'unforeseen', description: 'X', amount: 5, date: '2026-09-10' });
+    await repo.closeMonth('2026-09');
+    await banks.upsertTransactions([
+      tx({ transactionId: 'pix-set', amount: 40, type: 'CREDIT', paymentMethod: 'PIX' }),
+      tx({ transactionId: 'saida', amount: -40 }),
+    ]);
+    const expense = { id: 'show', categoryKind: 'reimbursable' as const, description: 'Show', amount: 40, date: '2026-09-20' };
+    const payback = (transactionId: string, changes = {}) =>
+      applyReviewAction(deps, { action: 'payback', transactionIds: [transactionId], expense: { ...expense, ...changes } });
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date(`${TODAY}T15:00:00Z`) });
+    try {
+      await expect(payback('pix-set', { categoryKind: 'unforeseen' })).rejects.toMatchObject({ code: 'NOT_REIMBURSABLE' });
+      await expect(payback('saida')).rejects.toMatchObject({ code: 'NOT_MONEY_IN' });
+    } finally {
+      vi.useRealTimers();
+    }
+    // Real clock here: taking the entry back compares with the database's own `created_at`.
+    await expect(payback('pix-set', { amount: 400 })).rejects.toMatchObject({ code: 'TOO_FAR' });
+    expect((await repo.getMonth('2026-09'))!.expenses.map((entry) => entry.id)).toEqual(['outro']);
+    expect(await outcomeOf('pix-set')).toEqual({ outcome: null, entryId: null });
+
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date(`${TODAY}T15:00:00Z`) });
+    try {
+      await payback('pix-set');
+    } finally {
+      vi.useRealTimers();
+    }
+    expect((await repo.getMonth('2026-09'))!.expenses.map((entry) => entry.id).sort()).toEqual(['outro', 'show']);
+    expect(await outcomeOf('pix-set')).toEqual({ outcome: 'reimbursed', entryId: 'show' });
+  });
+
+  it('one card purchase for two people: each Pix takes its part, and the bank\'s purchase still confers', async () => {
+    const { repo, banks, deps } = await newPerson();
+    const settings = await repo.getSettings();
+    await repo.saveSettings({ ...settings, modules: { expenses: true, reimbursable: true } });
+    const month = '2026-10';
+    const launch = (id: string, date: string) =>
+      repo.saveExpense(month, {
+        id,
+        categoryKind: 'topic',
+        topicId: settings.topics[0].id,
+        description: 'Mercado',
+        amount: 40,
+        date,
+        singleInstallmentCard: true,
+        cardId: 'nubank',
+      });
+    await launch('mercado', '2026-10-15');
+    await banks.upsertTransactions([
+      tx({ transactionId: 'compra', accountId: 'cartao', amount: 40, date: '2026-10-15' }),
+      tx({ transactionId: 'pix-amigo', amount: 16.11, type: 'CREDIT', paymentMethod: 'PIX', date: '2026-10-16' }),
+      tx({ transactionId: 'pix-mae', amount: 23.89, type: 'CREDIT', paymentMethod: 'PIX', date: '2026-10-17' }),
+      tx({ transactionId: 'pix-grande', amount: 99, type: 'CREDIT', paymentMethod: 'PIX', date: '2026-10-17' }),
+    ]);
+    await applyReviewAction(deps, { action: 'link', transactionIds: ['compra'], entries: [{ month, entryId: 'mercado' }] });
+    expect((await check(deps)).entries.purchases.map((entry) => entry.id)).toEqual(['mercado']);
+    const from = (transactionId: string) =>
+      applyReviewAction(deps, { action: 'paybackFrom', transactionIds: [transactionId], month, entryId: 'mercado', description: 'Mercado — Amigo' });
+
+    await expect(from('pix-grande')).rejects.toMatchObject({ code: 'TOO_FAR' });
+    expect(await outcomeOf('pix-grande')).toEqual({ outcome: null, entryId: null });
+
+    await from('pix-amigo');
+    const split = (await repo.getMonth(month))!.expenses;
+    expect(split).toHaveLength(2);
+    expect(split.find((entry) => entry.id === 'mercado')).toMatchObject({ amount: 23.89, categoryKind: 'topic' });
+    expect(split.find((entry) => entry.id !== 'mercado')).toMatchObject({
+      amount: 16.11,
+      categoryKind: 'reimbursable',
+      description: 'Mercado — Amigo',
+      date: '2026-10-15',
+      cardId: 'nubank',
+      reimbursedAt: expect.any(String),
+    });
+    expect((await check(deps)).expenses.matched.map((item) => item.key)).toEqual(['compra']);
+
+    // The mother's Pix is the whole of what was left: that entry becomes the "Reembolso".
+    await from('pix-mae');
+    const both = (await repo.getMonth(month))!;
+    expect(both.expenses.map((entry) => entry.categoryKind)).toEqual(['reimbursable', 'reimbursable']);
+    expect(both.expenses.reduce((sum, entry) => sum + entry.amount, 0)).toBeCloseTo(40, 2);
+    expect(both.incomes).toEqual([]);
+    expect(await repo.pendingReimbursables(month)).toEqual([]);
+    const review = await check(deps);
+    expect(review.expenses.matched.map((item) => item.key)).toEqual(['compra']);
+    expect(review.incomes.matched.map((item) => item.key).sort()).toEqual(['pix-amigo', 'pix-mae']);
+  });
+
   it('a launch that fails gives the transaction back to the list', async () => {
     const { repo, banks, deps } = await newPerson();
     await banks.upsertTransactions([tx({ transactionId: 'fechado', amount: -20, date: day(-1) })]);

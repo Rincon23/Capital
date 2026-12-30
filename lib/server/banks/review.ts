@@ -614,8 +614,12 @@ export async function buildReview(
         })),
       ...owed.map(asEntry('in')),
     ],
+    // "Foi um reembolso": the purchases a Pix may be part of, the month before too.
+    purchases: launched
+      .filter(({ month: entryMonth, expense }) => entryMonth <= month && !expense.installmentId && !expense.reimbursedAt)
+      .map(asEntry('out')),
   };
-  for (const list of [entries.expenses, entries.incomes]) {
+  for (const list of [entries.expenses, entries.incomes, entries.purchases]) {
     list.sort((a, b) => (b.date ?? '').localeCompare(a.date ?? '') || b.amount - a.amount);
   }
   const review: BankReview = {
@@ -666,6 +670,8 @@ export type ReviewAction =
   | { action: 'income'; transactionIds: string[]; month: Month; income: Income }
   | { action: 'linked'; transactionIds: string[]; month: Month; entryId: string }
   | { action: 'reimbursed'; transactionIds: string[]; month: Month; expenseId: string }
+  | { action: 'payback'; transactionIds: string[]; expense: Expense }
+  | { action: 'paybackFrom'; transactionIds: string[]; month: Month; entryId: string; description: string }
   | { action: 'ignore'; transactionIds: string[] }
   | { action: 'restore'; transactionIds: string[] }
   | { action: 'link'; transactionIds: string[]; entries: { month: Month; entryId: string }[] }
@@ -739,6 +745,12 @@ export async function applyReviewAction({ banks, repo, wallet }: ReviewDeps, inp
       case 'reimbursed':
         await settlePayback({ banks, repo }, ids, input.month, input.expenseId);
         break;
+      case 'payback':
+        await createPayback({ banks, repo }, ids, input.expense);
+        break;
+      case 'paybackFrom':
+        await paybackFromPurchase({ banks, repo }, ids, input);
+        break;
       case 'ignore':
         await banks.settle(ids, 'ignored', null, null);
         break;
@@ -810,6 +822,66 @@ async function moveToCard(
   if (ids.length > 0 && (await banks.claim(ids))) {
     await banks.settle(ids, input.entry === 'plan' ? 'plan' : 'linked', input.entryId, input.entry === 'plan' ? null : input.month);
   }
+}
+
+/**
+ * "Foi um reembolso": the Pix pays back a purchase that was never entered. The "Reembolso" is
+ * created as "Lançar gasto" would (a purchase of an earlier month goes there, even closed: it takes
+ * nothing from a category) and settled at once by `settlePayback`. If that fails, it is taken back.
+ */
+async function createPayback(
+  { banks, repo }: Pick<ReviewDeps, 'banks' | 'repo'>,
+  ids: string[],
+  expense: Expense,
+): Promise<void> {
+  if (expense.categoryKind !== 'reimbursable') {
+    throw new HttpError(400, 'NOT_REIMBURSABLE', 'Esse gasto precisa ser um Reembolso.');
+  }
+  await requirePayback({ banks, repo }, ids);
+  const from = zonedToday().slice(0, 7);
+  const destination = await repo.saveNewExpense(from, { ...expense, source: 'import' });
+  const month = destination?.month ?? from;
+  try {
+    await settlePayback({ banks, repo }, ids, month, expense.id);
+  } catch (err) {
+    await repo.undoLateExpense(month, expense.id);
+    throw err;
+  }
+}
+
+/** A "Reembolso" comes only out of money in, with its module on. */
+async function requirePayback({ banks, repo }: Pick<ReviewDeps, 'banks' | 'repo'>, ids: string[]): Promise<void> {
+  if (!isModuleOn(await repo.getSettings(), 'reimbursable')) {
+    throw new HttpError(400, 'NOT_REIMBURSABLE', 'O Reembolso não está disponível nesta conta.');
+  }
+  if ((await banks.sideOf(ids)) !== 'in') {
+    throw new HttpError(400, 'NOT_MONEY_IN', 'Só um dinheiro recebido pode ser um reembolso.');
+  }
+}
+
+/**
+ * "Foi um reembolso" of part of a purchase already entered (soap for the mother and something for a
+ * friend, one card purchase): the Pix's amount leaves it as a "Reembolso" already received. A bank
+ * line tied by hand to the purchase is tied to the new part too, so it still adds up.
+ */
+async function paybackFromPurchase(
+  { banks, repo }: Pick<ReviewDeps, 'banks' | 'repo'>,
+  ids: string[],
+  { month, entryId, description }: Extract<ReviewAction, { action: 'paybackFrom' }>,
+): Promise<void> {
+  await requirePayback({ banks, repo }, ids);
+  const paid = await banks.paidIn(ids);
+  if (!paid) throw new HttpError(404, 'NOT_FOUND', 'Essa transação não está mais no Capital +.');
+  const part = await repo.splitReimbursed(month, entryId, {
+    id: createId(),
+    description,
+    amount: paid.amount,
+    reimbursedAt: new Date().toISOString(),
+  });
+  await banks.settle(ids, 'reimbursed', part, month);
+  if (part === entryId) return;
+  const lines = (await banks.links()).filter((link) => link.side === 'out' && link.entryId === entryId);
+  await banks.addLinks([...new Set(lines.map((link) => link.transactionId))], [{ month, entryId: part }]);
 }
 
 /**

@@ -22,6 +22,7 @@ import { DEFAULT_SPECIAL_CATEGORY_COLORS } from '../budget/colors';
 import { nextMonth } from '../budget/date';
 import { repeatedIncome, repeatedIncomes, repeats } from '../budget/incomes';
 import { installmentExpense, installmentsDueIn } from '../budget/installments';
+import { round2 } from '../budget/money';
 import {
   carrySource,
   cascadeCarryIn,
@@ -418,6 +419,48 @@ export class PostgresBudgetRepository implements BudgetRepository {
       await this.ensureOpenMonthIn(tx, month);
       await this.insertExpenseIn(tx, month, expense);
       await this.recascade(tx, month);
+    });
+  }
+
+  /**
+   * Takes `amount` out of a purchase as a "Reembolso" already received: one purchase, part of it
+   * someone else's. The rest stays as it was, and the two add up to the purchase; when it is the
+   * whole of it, the purchase itself becomes the "Reembolso". Returns the id of the "Reembolso".
+   */
+  async splitReimbursed(
+    month: Month,
+    expenseId: string,
+    part: { id: string; description: string; amount: number; reimbursedAt: string },
+  ): Promise<string> {
+    return this.write(async (tx) => {
+      await this.requireOpenMonthIn(tx, month);
+      const [row] = await tx
+        .select()
+        .from(expenses)
+        .where(and(eq(expenses.userId, this.userId), eq(expenses.month, month), eq(expenses.id, expenseId)));
+      if (!row || row.installmentId || row.reimbursedAt) {
+        throw new HttpError(404, 'NOT_FOUND', 'Essa compra não existe mais ou já foi recebida.');
+      }
+      const purchase = toExpense(row);
+      const rest = round2(purchase.amount - part.amount);
+      if (rest < 0) throw new HttpError(400, 'TOO_FAR', 'O Pix é maior que essa compra.');
+      const { reimbursedAt } = part;
+      const reimbursed = { ...purchase, categoryKind: 'reimbursable' as const, topicId: undefined, reimbursedAt };
+      if (rest === 0) {
+        await this.insertExpenseIn(tx, month, reimbursed);
+      } else {
+        await this.insertExpenseIn(tx, month, { ...purchase, amount: rest });
+        await this.insertExpenseIn(tx, month, {
+          ...reimbursed,
+          id: part.id,
+          description: part.description,
+          amount: part.amount,
+          // The bill of "Contas do mês" is launched once: by the part that stays.
+          recurringId: undefined,
+        });
+      }
+      await this.recascade(tx, month);
+      return rest === 0 ? purchase.id : part.id;
     });
   }
 

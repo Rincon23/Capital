@@ -487,6 +487,16 @@ export const bankReviewActionSchema = z.discriminatedUnion('action', [
     month: monthKeySchema,
     expenseId: z.string().min(1).max(100),
   }),
+  // "Foi um reembolso": the purchase was never entered; it is created here, already received.
+  z.object({ action: z.literal('payback'), transactionIds: reviewIds, expense: expenseSchema }),
+  // The same, taken out of a purchase already entered (one card purchase, part of it a friend's).
+  z.object({
+    action: z.literal('paybackFrom'),
+    transactionIds: reviewIds,
+    month: monthKeySchema,
+    entryId: z.string().min(1).max(100),
+    description: z.string().trim().min(1).max(120),
+  }),
   z.object({ action: z.literal('ignore'), transactionIds: reviewIds }),
   // "Voltar para conferir": only ignored transactions.
   z.object({ action: z.literal('restore'), transactionIds: reviewIds }),

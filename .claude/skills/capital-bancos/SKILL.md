@@ -79,6 +79,9 @@ valor da cota e data sempre aparecem, com "Não veio" quando faltam).
   com o que viraram no Capital +. Só lá aparecem saldo, limite e fatura; a conferência, os avisos, a
   Início e o Cartão não mudam. O CNPJ de fundos e emissores pode aparecer no Ver tudo; a regra
   "CPF/CNPJ nunca aparece" é para pessoas.
+- 2026-12-30: **"Foi um reembolso"** no Pix recebido: separa o valor de uma compra já lançada (uma
+  compra só no cartão, parte de outra pessoa) ou cria a compra, já como Reembolso recebido
+  (`paybackFrom` / `payback`). Nunca vira renda nem conta em dobro.
 - **Pendente**: a Pluggy no plano grátis recusa `POST /items` (`CREATE_ITEMS_API_FREE_DISABLED`), então
   "Trazer um banco" não funciona; precisa do **Connect Widget** da Pluggy (não feito). No Capital ainda
   aparece um erro genérico.

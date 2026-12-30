@@ -68,6 +68,8 @@ interface ExpenseFormSheetProps {
   draft?: Partial<Expense>;
   /** Overrides the sheet's title, e.g. when the form is confirming a recurring expense. */
   title?: string;
+  /** The category is already decided by whoever opened the form (a "Reembolso" from the bank): not asked. */
+  hideCategory?: boolean;
   /** A line above the fields, e.g. the warning shown while editing a single instalment. */
   note?: ReactNode;
   defaultCategoryKind?: CategoryKind;
@@ -121,6 +123,7 @@ export function ExpenseFormSheet({
   initial,
   draft,
   title,
+  hideCategory = false,
   note,
   defaultCategoryKind,
   defaultTopicId,
@@ -421,22 +424,24 @@ export function ExpenseFormSheet({
             }
           />
 
-          <CategoryPicker
-            topics={topics}
-            specialCategories={labels}
-            value={{ categoryKind, topicId }}
-            onChange={(next) => {
-              setCategoryKind(next.categoryKind);
-              setTopicId(next.topicId);
-            }}
-            showReimbursable={showReimbursable}
-            quick={quick}
-            onQuickChange={
-              settingsContext && currentSettings
-                ? (next) => settingsContext.saveSettings({ ...currentSettings, quickCategories: next })
-                : undefined
-            }
-          />
+          {!hideCategory && (
+            <CategoryPicker
+              topics={topics}
+              specialCategories={labels}
+              value={{ categoryKind, topicId }}
+              onChange={(next) => {
+                setCategoryKind(next.categoryKind);
+                setTopicId(next.topicId);
+              }}
+              showReimbursable={showReimbursable}
+              quick={quick}
+              onQuickChange={
+                settingsContext && currentSettings
+                  ? (next) => settingsContext.saveSettings({ ...currentSettings, quickCategories: next })
+                  : undefined
+              }
+            />
+          )}
 
           {investing && !tagsOnly && (
             <p className="bg-background text-muted -mt-2 rounded-lg px-3 py-2 text-xs">
@@ -480,7 +485,7 @@ export function ExpenseFormSheet({
               className="border-border bg-background text-foreground focus:ring-primary min-h-[44px] rounded-lg border px-3 py-2 text-base outline-none focus:ring-2"
             />
             {/* Split "em parcelas", each one counts in the month it falls: the options below say it. */}
-            {validDate && !date.startsWith(month) && !(split && installment.accounting === 'installment') && (
+            {validDate && !hideCategory && !date.startsWith(month) && !(split && installment.accounting === 'installment') && (
               <span className="text-warning text-xs">
                 {destination && !split
                   ? lateExpenseNotice(destination, month)
