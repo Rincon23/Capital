@@ -13,6 +13,7 @@ import { useHomeHref } from '@/components/modules/useHomeHref';
 import { ClosedMonthBanner } from '@/components/month/ClosedMonthBanner';
 import { MONTH_ACTIONS_PADDING, MonthActions } from '@/components/month/MonthActions';
 import { useMonthContext } from '@/components/month/MonthContext';
+import { ReceivePartSheet } from '@/components/month/ReceivePartSheet';
 import { MonthSwipe } from '@/components/month/MonthSwipe';
 import { MonthSwitcher } from '@/components/month/MonthSwitcher';
 import { PageHeader } from '@/components/layout/PageHeader';
@@ -49,7 +50,7 @@ import {
 } from '@/lib/budget';
 import { isModuleOn } from '@/lib/modules';
 import { usePendingReimbursables } from '@/lib/hooks/usePendingReimbursables';
-import { setReimbursed } from '@/lib/storage';
+import { receivePart, setReimbursed } from '@/lib/storage';
 
 /**
  * Two tabs: every expense of the month in one list ("Gastos"), and the income ("Renda"). Which
@@ -108,6 +109,8 @@ function Lancamentos({
   const [filtering, setFiltering] = useState(false);
   const [search, setSearch] = useState('');
   const [configuring, setConfiguring] = useState(false);
+  /** "Recebi parte": the "Reembolso" someone paid back only in part. */
+  const [receiving, setReceiving] = useState<ReimbursableEntry | null>(null);
   useModuleIntro('expenses', { ready: !loading && !!monthData && !!settings });
 
   // "Conhecer Reembolso", of the Missões: done by opening the list filtered to it (below).
@@ -283,6 +286,17 @@ function Lancamentos({
     } catch {
       showToast('Não foi possível salvar. Tente de novo.', 'error');
     }
+  }
+
+  /** "Recebi parte": what came back goes to "Já me pagaram", and the rest is still owed. */
+  async function handleReceivePart({ month: entryMonth, expense }: ReimbursableEntry, amount: number) {
+    const { id } = await receivePart(entryMonth, expense.id, amount);
+    if (entryMonth !== month) {
+      const part = { ...expense, id, amount, reimbursedAt: new Date().toISOString() };
+      setPaidHere((current) => [...current, { month: entryMonth, expense: part, seenIn: month }]);
+    }
+    showToast(id === expense.id ? 'Marcado como recebido.' : `Recebido: ${formatBRL(amount)}.`);
+    await Promise.all([refresh(), owed.reload()]);
   }
 
   /** The list of "Reembolso": owed from any month up to this one, and what this month got back. */
@@ -503,6 +517,7 @@ function Lancamentos({
                 : router.push(`/mes/${entry.month}/lancamentos?aba=a-receber`)
             }
             onToggle={(entry) => void toggleReimbursed(entry.month, entry.expense)}
+            onReceivePart={setReceiving}
           />
         ) : (
           <ul className="flex flex-col gap-2 px-4">
@@ -608,6 +623,14 @@ function Lancamentos({
       </MonthSwipe>
 
       <MonthActions defaultCategoryKind={defaultKind} />
+
+      {receiving && (
+        <ReceivePartSheet
+          expense={receiving.expense}
+          onClose={() => setReceiving(null)}
+          onSave={(amount) => handleReceivePart(receiving, amount)}
+        />
+      )}
 
       {filtering && (
         <BottomSheet
@@ -720,12 +743,15 @@ function ReimbursableList({
   paid,
   onEdit,
   onToggle,
+  onReceivePart,
 }: {
   month: Month;
   owed: ReimbursableEntry[];
   paid: ReimbursableEntry[];
   onEdit: (entry: ReimbursableEntry) => void;
   onToggle: (entry: ReimbursableEntry) => void;
+  /** "Recebi parte" (not for a charge of a split purchase, which follows its plan). */
+  onReceivePart: (entry: ReimbursableEntry) => void;
 }) {
   const total = (list: ReimbursableEntry[]) => list.reduce((sum, entry) => sum + entry.expense.amount, 0);
 
@@ -782,8 +808,20 @@ function ReimbursableList({
                       ` · recebido em ${formatDate(expense.reimbursedAt.slice(0, 10))}`}
                   </span>
                 </button>
-                <span className={`shrink-0 font-semibold ${done ? 'text-muted' : 'text-foreground'}`}>
-                  {formatBRL(expense.amount)}
+                <span className="flex shrink-0 flex-col items-end">
+                  <span className={`font-semibold ${done ? 'text-muted' : 'text-foreground'}`}>
+                    {formatBRL(expense.amount)}
+                  </span>
+                  {!done && !expense.installmentId && (
+                    <button
+                      type="button"
+                      onClick={() => onReceivePart(entry)}
+                      aria-label={`Recebi parte de ${expense.description}`}
+                      className="text-primary -mb-1 min-h-[32px] text-xs font-semibold"
+                    >
+                      Recebi parte
+                    </button>
+                  )}
                 </span>
               </li>
             );

@@ -378,6 +378,15 @@ export async function buildReview(
     const payer = payerKey(row);
     const paybacks = reimbursementCandidates(base, pendingBack, taken.in, payer ? paidBack.get(payer) : undefined);
     if (paybacks.length === 0) continue;
+    // Unless one marked as received is exactly this amount and no open one is: R$ 10 of R$ 21,90 marked
+    // by hand ("Recebi parte"), and the Pix of R$ 10 is that, not the R$ 11,90 still owed.
+    const exact = ({ expense }: LaunchedExpense) => Math.abs(expense.amount - base.amount) < 0.005;
+    if (
+      !paybacks.some(exact) &&
+      receivedCandidates(base, receivedBack, taken.in, payer ? paidBack.get(payer) : undefined).some(exact)
+    ) {
+      continue;
+    }
     const option = ({ month: owedMonth, expense }: LaunchedExpense): PaybackOption => ({
       month: owedMonth,
       expenseId: expense.id,
@@ -879,9 +888,7 @@ async function paybackFromPurchase(
     reimbursedAt: new Date().toISOString(),
   });
   await banks.settle(ids, 'reimbursed', part, month);
-  if (part === entryId) return;
-  const lines = (await banks.links()).filter((link) => link.side === 'out' && link.entryId === entryId);
-  await banks.addLinks([...new Set(lines.map((link) => link.transactionId))], [{ month, entryId: part }]);
+  await banks.followSplit(month, entryId, part);
 }
 
 /**

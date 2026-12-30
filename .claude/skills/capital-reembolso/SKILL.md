@@ -51,3 +51,5 @@ receber.
 - 2026-09-15: a categoria voltou (ele depende dela), com nome claro e explicação de uma linha.
 - 2026-10-19: precisa só de Lançamentos, não do Cartão.
 - 2026-11-10: nome **"Reembolso"** (módulo e categoria); categorias especiais sem renomear.
+- 2026-12-30: **"Recebi parte"** em "Ainda devem": a parte vira um Reembolso já recebido e o resto continua devido.
+  O Pix do mesmo valor, depois, confere sozinho quando não há dúvida (sem perguntar) e ganha do que ainda falta.

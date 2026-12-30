@@ -979,6 +979,37 @@ describe("the month's check", () => {
     expect(review.incomes.matched.map((item) => item.key).sort()).toEqual(['pix-amigo', 'pix-mae']);
   });
 
+  it('"Recebi parte" marked by hand, then the Pix of that amount: recognised, and asked when it comes days later', async () => {
+    const { repo, banks, deps } = await newPerson();
+    await repo.saveSettings({ ...(await repo.getSettings()), modules: { expenses: true, reimbursable: true } });
+    const month = '2026-10';
+    const owe = (id: string, amount: number) =>
+      repo.saveExpense(month, { id, categoryKind: 'reimbursable', description: id, amount, date: '2026-10-05' });
+    await owe('Fazendinha', 21.9);
+    await owe('Irmãos', 117.47);
+    await repo.splitReimbursed(month, 'Fazendinha', { id: 'parte-10', amount: 10, reimbursedAt: '2026-10-15T15:00:00.000Z' });
+    await repo.splitReimbursed(month, 'Irmãos', { id: 'parte-60', amount: 60, reimbursedAt: '2026-10-15T15:00:00.000Z' });
+    await banks.upsertTransactions([
+      tx({ transactionId: 'pix-10', amount: 10, type: 'CREDIT', paymentMethod: 'PIX', date: '2026-10-15' }),
+      tx({ transactionId: 'pix-60', amount: 60, type: 'CREDIT', paymentMethod: 'PIX', date: '2026-10-18' }),
+    ]);
+
+    const review = await check(deps);
+    // The same day and to the cent: it confers by itself ("Não é este" undoes it).
+    expect(review.incomes.matched).toEqual([
+      expect.objectContaining({ key: 'pix-10', match: { kind: 'received', entry: expect.objectContaining({ entryId: 'parte-10' }) } }),
+    ]);
+    // Days later: "É a devolução de…, que você já marcou como recebido?".
+    expect(review.incomes.missing).toEqual([
+      expect.objectContaining({ key: 'pix-60', received: expect.objectContaining({ entryId: 'parte-60', amount: 60 }) }),
+    ]);
+    await applyReviewAction(deps, { action: 'link', transactionIds: ['pix-60'], entries: [{ month, entryId: 'parte-60' }] });
+    const after = await check(deps);
+    expect(after.incomes.missing).toEqual([]);
+    expect((await repo.getMonth(month))!.incomes).toEqual([]);
+    expect((await repo.pendingReimbursables(month)).map(({ expense }) => expense.amount).sort((a, b) => a - b)).toEqual([11.9, 57.47]);
+  });
+
   it('a launch that fails gives the transaction back to the list', async () => {
     const { repo, banks, deps } = await newPerson();
     await banks.upsertTransactions([tx({ transactionId: 'fechado', amount: -20, date: day(-1) })]);

@@ -595,6 +595,30 @@ describe('PostgresBudgetRepository', () => {
     await expect(repo.setReimbursed('2026-02', other.id, null)).rejects.toThrow();
   });
 
+  it('"Recebi parte" splits a "Reembolso", in a closed month too, and the rest is still owed', async () => {
+    const { repo } = await newAccount();
+    const month = '2026-01';
+    await repo.saveExpense(month, fixedCost({ id: 'feira', categoryKind: 'reimbursable', description: 'Feira', amount: 21.9 }));
+    await repo.saveExpense(month, fixedCost({ id: 'luz', amount: 50 }));
+    await repo.closeMonth(month);
+    const before = computeMonthSummary((await repo.getMonth(month))!);
+    const at = '2026-01-20T12:00:00.000Z';
+
+    await expect(repo.splitReimbursed(month, 'feira', { id: 'p0', amount: 30, reimbursedAt: at })).rejects.toThrow();
+    expect(await repo.splitReimbursed(month, 'feira', { id: 'p1', amount: 10, reimbursedAt: at })).toBe('p1');
+    const expenses = (await repo.getMonth(month))!.expenses;
+    expect(expenses.find((entry) => entry.id === 'p1')).toMatchObject({ amount: 10, description: 'Feira — parte', reimbursedAt: at });
+    expect((await repo.pendingReimbursables(month)).map(({ expense }) => [expense.id, expense.amount])).toEqual([['feira', 11.9]]);
+    const after = computeMonthSummary((await repo.getMonth(month))!);
+    expect(after.reimbursableTotal).toBeCloseTo(before.reimbursableTotal, 2);
+    expect(after.expenseTotal).toBe(before.expenseTotal);
+
+    // The rest later: the entry itself is received. An ordinary expense of a closed month is refused.
+    expect(await repo.splitReimbursed(month, 'feira', { id: 'p2', amount: 11.9, reimbursedAt: at })).toBe('feira');
+    expect(await repo.pendingReimbursables(month)).toEqual([]);
+    await expect(repo.splitReimbursed(month, 'luz', { id: 'p3', amount: 5, reimbursedAt: at })).rejects.toThrow(MonthClosedError);
+  });
+
   it('keeps a "Reembolso" expense on the card bill and out of every category', async () => {
     const { repo } = await newAccount();
     const diversos = await diversosId(repo);

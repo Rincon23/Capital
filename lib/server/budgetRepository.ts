@@ -426,14 +426,15 @@ export class PostgresBudgetRepository implements BudgetRepository {
    * Takes `amount` out of a purchase as a "Reembolso" already received: one purchase, part of it
    * someone else's. The rest stays as it was, and the two add up to the purchase; when it is the
    * whole of it, the purchase itself becomes the "Reembolso". Returns the id of the "Reembolso".
+   * Without a description the part is named after the purchase. What was a "Reembolso" already may
+   * be in a closed month, as "Já me pagou": it changes no number of the budget.
    */
   async splitReimbursed(
     month: Month,
     expenseId: string,
-    part: { id: string; description: string; amount: number; reimbursedAt: string },
+    part: { id: string; description?: string; amount: number; reimbursedAt: string },
   ): Promise<string> {
     return this.write(async (tx) => {
-      await this.requireOpenMonthIn(tx, month);
       const [row] = await tx
         .select()
         .from(expenses)
@@ -441,9 +442,10 @@ export class PostgresBudgetRepository implements BudgetRepository {
       if (!row || row.installmentId || row.reimbursedAt) {
         throw new HttpError(404, 'NOT_FOUND', 'Essa compra não existe mais ou já foi recebida.');
       }
+      if (row.categoryKind !== 'reimbursable') await this.requireOpenMonthIn(tx, month);
       const purchase = toExpense(row);
       const rest = round2(purchase.amount - part.amount);
-      if (rest < 0) throw new HttpError(400, 'TOO_FAR', 'O Pix é maior que essa compra.');
+      if (rest < 0) throw new HttpError(400, 'TOO_FAR', 'Esse valor é maior que o da compra.');
       const { reimbursedAt } = part;
       const reimbursed = { ...purchase, categoryKind: 'reimbursable' as const, topicId: undefined, reimbursedAt };
       if (rest === 0) {
@@ -453,7 +455,7 @@ export class PostgresBudgetRepository implements BudgetRepository {
         await this.insertExpenseIn(tx, month, {
           ...reimbursed,
           id: part.id,
-          description: part.description,
+          description: part.description ?? `${purchase.description.slice(0, 110)} — parte`,
           amount: part.amount,
           // The bill of "Contas do mês" is launched once: by the part that stays.
           recurringId: undefined,

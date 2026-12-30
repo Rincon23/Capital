@@ -731,6 +731,13 @@ export class PostgresBanksRepository {
     if (values.length > 0) await this.db.insert(bankLinks).values(values).onConflictDoNothing();
   }
 
+  /** An entry was split in two: the bank lines tied by hand to it are tied to the new part too. */
+  async followSplit(month: string, entryId: string, partId: string): Promise<void> {
+    if (partId === entryId) return;
+    const lines = (await this.links()).filter((link) => link.side === 'out' && link.entryId === entryId);
+    await this.addLinks([...new Set(lines.map((link) => link.transactionId))], [{ month, entryId: partId }]);
+  }
+
   /** "Desfazer": the line's ties by hand go away (nothing else is touched). */
   async removeLinks(transactionIds: string[]): Promise<void> {
     if (transactionIds.length === 0) return;

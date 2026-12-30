@@ -214,7 +214,10 @@ botão fecha); renda e gasto abrem o formulário ali mesmo na Início. Nada diss
   dividida em **"Ainda devem"** e **"Já me pagaram"**, com o total de cada lado: um toque no
   círculo de cada linha marca quem pagou (`expenses.reimbursed_at`). A marca não mexe em número
   nenhum — o dinheiro saiu de qualquer jeito e nunca consumiu categoria —, ela só tira a linha do
-  que ainda é seu a receber, e é esse valor que o card do Início mostra.
+  que ainda é seu a receber, e é esse valor que o card do Início mostra. **"Recebi parte"** em cada
+  linha de "Ainda devem" (menos parcelas) pergunta quanto voltou: essa parte vira um Reembolso já
+  recebido ("… — parte"), na mesma data e cartão, e o que falta continua ali (`splitReimbursed`; vale
+  em mês fechado).
 - **Histórico** (`/historico`; chamava-se "Histórico e gráficos") — aba **Gastos**: o gasto de cada mês contra a sua média e a renda (toque numa barra para trocar de mês), as categorias do mês e cada categoria mês a mês (gasto × limite ou sobra; em Investimentos, "Separou" e "Falta investir", sem vermelho). Sem nenhum gasto em mês nenhum, no lugar do gráfico de zeros vem a frase com "Lançar gasto" (abre Lançamentos com `?lancar=gasto`, que o `MonthShell` transforma no formulário aberto). As barras e o "Você gastou" somam o que foi para Investimentos de propósito: o gasto de um mês inclui o que veio do mês anterior (a fatura do cartão, por exemplo), então pode passar do "Total gasto" das Categorias, e está certo assim. (A antiga aba Investimentos foi para o Invest +.)
 
 **Carteira** (cada um com tela própria; o antigo painel `/carteira` redireciona para o Início):
