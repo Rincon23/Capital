@@ -124,6 +124,7 @@ export function toExpense(row: ExpenseRow): Expense {
     date: row.date,
     singleInstallmentCard: row.card,
   };
+  if (row.bankDescription) expense.bankDescription = row.bankDescription;
   if (row.cardId) expense.cardId = row.cardId;
   if (row.topicId) expense.topicId = row.topicId;
   if (row.source) expense.source = row.source;
@@ -144,6 +145,8 @@ export function toExpense(row: ExpenseRow): Expense {
 function expenseValues(month: Month, expense: Expense, tagIds?: string[]) {
   return {
     ...(tagIds !== undefined ? { tagIds } : {}),
+    // Never cleared by an edit that does not send it.
+    ...(expense.bankDescription ? { bankDescription: expense.bankDescription } : {}),
     month,
     categoryKind: expense.categoryKind,
     topicId: expense.topicId ?? null,
@@ -1072,6 +1075,7 @@ export class PostgresBudgetRepository implements BudgetRepository {
     return rows.map((row) => ({
       id: row.id,
       name: row.name,
+      ...(row.bankDescription ? { bankDescription: row.bankDescription } : {}),
       categoryKind: row.categoryKind,
       ...(row.topicId ? { topicId: row.topicId } : {}),
       firstDebitDate: row.firstDebitDate,

@@ -19,8 +19,6 @@ export async function readBankCards(db: Database, userId: string, today: string)
       cardId: bankAccounts.capitalCardId,
       balance: bankAccounts.balance,
       balanceAt: bankAccounts.balanceAt,
-      limit: bankAccounts.creditLimit,
-      available: bankAccounts.availableCredit,
     })
     .from(bankAccounts)
     .where(and(eq(bankAccounts.userId, userId), eq(bankAccounts.kind, 'card'), isNotNull(bankAccounts.capitalCardId)));
@@ -55,11 +53,6 @@ export async function readBankCards(db: Database, userId: string, today: string)
     return {
       cardId,
       balance: total(every(own.map((account) => account.balance))),
-      limit: total(every(
-          own.map(({ balance, available, limit }) =>
-            balance !== null && available !== null ? balance + available : limit,
-          ),
-        )),
       updatedAt: every(own.map((account) => account.balanceAt?.toISOString() ?? null))?.sort()[0] ?? null,
       bills: bills.filter(has),
       payments: payments.filter(has).map(({ date, amount }) => ({ date, amount: -amount })),

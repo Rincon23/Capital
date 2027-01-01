@@ -1,3 +1,4 @@
+import { formatMonthLabel } from '../budget/date';
 import type { BudgetSettings, Expense, Income, Month, MonthData } from '../budget/types';
 
 /**
@@ -21,8 +22,8 @@ export interface BackupPayload {
 
 /** Thrown when a write targets a month that has been closed. Message is user-facing (pt-BR). */
 export class MonthClosedError extends Error {
-  constructor(month: Month) {
-    super(`O mês ${month} está fechado. Reabra-o para editar.`);
+  constructor(readonly month: Month) {
+    super(`${formatMonthLabel(month)} está fechado. Reabra o mês para editar.`);
     this.name = 'MonthClosedError';
   }
 }

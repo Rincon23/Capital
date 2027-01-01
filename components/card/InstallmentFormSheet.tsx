@@ -8,6 +8,7 @@ import {
   installmentDueDates,
   monthsTouchedBy,
   nextChargeDate,
+  ownText,
   parseAmountInput,
   resolveSpecialCategoryLabels,
   todayISO,
@@ -25,7 +26,8 @@ import { useCards } from '@/components/cards/CardsProvider';
 import { CardPicker } from '@/components/ui/CardPicker';
 import { CategoryPicker, type CategoryValue } from '@/components/ui/CategoryPicker';
 import { useConfirm } from '@/components/ui/ConfirmSheet';
-import { ClosedMonthsNotice, closedMonthsOf } from './ClosedMonthsNotice';
+import { useReopenMonths } from '@/components/month/useReopenMonths';
+import { ClosedMonthsNotice, closedMonthsOf, joinMonths } from './ClosedMonthsNotice';
 import { InstallmentOptions, MAX_INSTALLMENTS } from './InstallmentOptions';
 
 const INPUT =
@@ -80,6 +82,7 @@ export function InstallmentFormSheet({
   onDelete?: (plan: InstallmentPlan) => Promise<void>;
 }) {
   const confirm = useConfirm();
+  const reopenMonths = useReopenMonths();
   // With none yet, one registered from the card question itself reaches the form this way.
   const { cards: registered } = useCards();
   const cards = given.length > 0 ? given : registered;
@@ -88,7 +91,8 @@ export function InstallmentFormSheet({
   const defaultCard = cards.find((card) => card.isDefault) ?? cards[0];
   const prefill: Partial<InstallmentPlan> | undefined = plan ?? draft;
   const [id] = useState(() => plan?.id ?? createId());
-  const [name, setName] = useState(prefill?.name ?? '');
+  const bankDescription = prefill?.bankDescription;
+  const [name, setName] = useState(ownText(prefill?.name, bankDescription));
   const [total, setTotal] = useState(
     prefill?.totalAmount !== undefined ? amountToInputValue(prefill.totalAmount) : '',
   );
@@ -122,7 +126,8 @@ export function InstallmentFormSheet({
   /** "Adiantar parcelas" tocado por engano: salvar devolve as parcelas ao parcelamento. */
   const [undoAdvance, setUndoAdvance] = useState(false);
   const [errors, setErrors] = useState<string[]>([]);
-  const [closed, setClosed] = useState<Month[] | null>(null);
+  /** The closed months in the way, and of what. */
+  const [closed, setClosed] = useState<{ months: Month[]; action: 'salvar' | 'excluir' } | null>(null);
   const [saving, setSaving] = useState(false);
 
   /** The first charge the day and the card give: the bill of that day (see `nextChargeDate`). */
@@ -162,7 +167,8 @@ export function InstallmentFormSheet({
   function build(): InstallmentPlan {
     return {
       id,
-      name: name.trim(),
+      name: name.trim() || bankDescription || '',
+      ...(bankDescription ? { bankDescription } : {}),
       categoryKind: category.categoryKind,
       ...(category.categoryKind === 'topic' && category.topicId ? { topicId: category.topicId } : {}),
       firstDebitDate: installment.firstDebitDate,
@@ -179,10 +185,15 @@ export function InstallmentFormSheet({
     };
   }
 
-  async function handleSubmit(event: React.FormEvent) {
+  function handleSubmit(event: React.FormEvent) {
     event.preventDefault();
+    void save();
+  }
+
+  /** Saves what is typed, opening `reopen` just for it and closing them again. */
+  async function save(reopen: Month[] = []) {
     const problems: string[] = [];
-    if (!name.trim()) problems.push('Escreva o nome da compra.');
+    if (!name.trim() && !bankDescription) problems.push('Escreva o nome da compra.');
     if (!(parsedTotal > 0)) problems.push('O valor total deve ser maior que zero.');
     if (!validCount) problems.push(`O número de parcelas vai de 2 a ${MAX_INSTALLMENTS}.`);
     if (category.categoryKind === 'topic' && !category.topicId) problems.push('Selecione uma categoria.');
@@ -197,31 +208,35 @@ export function InstallmentFormSheet({
       return;
     }
     setErrors([]);
-    const blocked = monthsTouchedBy(build()).filter((month) => closedMonths.includes(month));
+    const blocked = monthsTouchedBy(build()).filter(
+      (month) => closedMonths.includes(month) && !reopen.includes(month),
+    );
     if (blocked.length > 0) {
-      setClosed(blocked);
+      setClosed({ months: joinMonths(reopen, blocked), action: 'salvar' });
       return;
     }
 
     setSaving(true);
-    setClosed(null);
     try {
-      await onSave(build());
+      await reopenMonths(reopen, () => onSave(build()));
       onClose();
     } catch (err) {
       const fromServer = closedMonthsOf(err);
-      if (fromServer) setClosed(fromServer);
-      else setErrors([err instanceof Error ? err.message : 'Não foi possível salvar. Tente novamente.']);
+      setErrors([]);
+      setClosed(fromServer && { months: joinMonths(reopen, fromServer), action: 'salvar' });
+      if (!fromServer) setErrors([err instanceof Error ? err.message : 'Não foi possível salvar. Tente novamente.']);
     } finally {
       setSaving(false);
     }
   }
 
-  async function handleDelete() {
+  async function handleDelete(reopen: Month[] = []) {
     if (!plan || !onDelete) return;
-    const blocked = monthsTouchedBy(plan).filter((month) => closedMonths.includes(month));
+    const blocked = monthsTouchedBy(plan).filter(
+      (month) => closedMonths.includes(month) && !reopen.includes(month),
+    );
     if (blocked.length > 0) {
-      setClosed(blocked);
+      setClosed({ months: joinMonths(reopen, blocked), action: 'excluir' });
       return;
     }
     const confirmed = await confirm({
@@ -233,14 +248,14 @@ export function InstallmentFormSheet({
     });
     if (!confirmed) return;
     setSaving(true);
-    setClosed(null);
     try {
-      await onDelete(plan);
+      await reopenMonths(reopen, () => onDelete(plan));
       onClose();
     } catch (err) {
       const fromServer = closedMonthsOf(err);
-      if (fromServer) setClosed(fromServer);
-      else setErrors([err instanceof Error ? err.message : 'Não foi possível excluir. Tente novamente.']);
+      setErrors([]);
+      setClosed(fromServer && { months: joinMonths(reopen, fromServer), action: 'excluir' });
+      if (!fromServer) setErrors([err instanceof Error ? err.message : 'Não foi possível excluir. Tente novamente.']);
     } finally {
       setSaving(false);
     }
@@ -253,6 +268,9 @@ export function InstallmentFormSheet({
 
         <label className="text-muted flex flex-col gap-1.5 text-sm font-medium">
           Nome da compra
+          {bankDescription && (
+            <span className="text-xs font-normal break-words">No banco: {bankDescription}</span>
+          )}
           <input
             type="text"
             value={name}
@@ -269,6 +287,7 @@ export function InstallmentFormSheet({
             value={purchaseDate}
             onChange={(event) => {
               setPurchaseDate(event.target.value);
+              setClosed(null);
               followCharge(event.target.value, cardId);
             }}
             className={INPUT}
@@ -336,7 +355,14 @@ export function InstallmentFormSheet({
           </p>
         )}
 
-        {closed && <ClosedMonthsNotice months={closed} onNavigate={onClose} />}
+        {closed && (
+          <ClosedMonthsNotice
+            months={closed.months}
+            action={closed.action}
+            busy={saving}
+            onReopen={() => void (closed.action === 'salvar' ? save(closed.months) : handleDelete(closed.months))}
+          />
+        )}
 
         {errors.length > 0 && (
           <ul className="bg-danger-bg text-danger rounded-lg px-3 py-2 text-sm">

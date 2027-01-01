@@ -449,32 +449,3 @@ export function billNoticeDays(
     late,
   };
 }
-
-/** What a card's limit still has room for, and whether the purchases went past it. */
-export interface CardLimitUse {
-  limit: number;
-  /** Open bills of this card plus the instalments that have not been charged yet. */
-  used: number;
-  /** `limit − used`; negative means the card is over its limit. */
-  available: number;
-  /** used / limit, capped at 1 for the bar. */
-  usedPct: number;
-  over: boolean;
-}
-
-/**
- * How much of the limit is free: what the open bills of this card add up to and what its future
- * instalments will still bring, both taken off the limit. A card without a limit shows nothing
- * at all, so this is only ever called with one.
- */
-export function cardLimitUse(limit: number, openTotal: number, futureInstallments: number): CardLimitUse {
-  const used = round2(openTotal + futureInstallments);
-  const available = round2(limit - used);
-  return {
-    limit,
-    used,
-    available,
-    usedPct: limit > 0 ? Math.min(Math.max(used / limit, 0), 1) : 1,
-    over: available < 0,
-  };
-}

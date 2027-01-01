@@ -19,8 +19,6 @@ export interface BankCardFigures {
   cardId: string;
   /** All that is owed at the bank, instalments to come included; null when it did not say. */
   balance: number | null;
-  /** The limit in force: what is used plus what is free (the person may have lowered it at the bank). */
-  limit: number | null;
   /** When the bank sent the balance (ISO), the oldest with more than one bank card on this card. */
   updatedAt: string | null;
   /** The bills the bank closed, of every bank card tied to this one. */
@@ -33,7 +31,6 @@ export interface BankCardFigures {
 export interface BankCardDebtNow {
   cardId: string;
   debt: number;
-  limit: number | null;
   /** When the bank sent it (ISO); null when it never said. */
   updatedAt: string | null;
 }
@@ -105,7 +102,7 @@ function paymentArrived(bill: CardBill, bills: CardBill[], payments: BankCardFig
  * a week after it is due, when the balance already knows. Null when the bank never sent a balance.
  */
 export function bankDebtNow(figures: BankCardFigures, bills: CardBill[], today: string): BankCardDebtNow | null {
-  const { cardId, balance, limit, updatedAt } = figures;
+  const { cardId, balance, updatedAt } = figures;
   if (balance === null) return null;
   const onItsWay = bills.filter(
     (bill) =>
@@ -116,7 +113,7 @@ export function bankDebtNow(figures: BankCardFigures, bills: CardBill[], today: 
       !paymentArrived(bill, bills, figures.payments),
   );
   const debt = round2(balance - sum(onItsWay.map((bill) => bill.total)));
-  return { cardId, debt: Math.max(0, debt), limit, updatedAt };
+  return { cardId, debt: Math.max(0, debt), updatedAt };
 }
 
 /**

@@ -68,4 +68,7 @@ de {mês}" fica na engrenagem.
 - Lançamentos abre em todos os gastos; categorias são filtro (out/2026).
 - Gasto atrasado vai para o mês dele, mesmo fechado; a tela daquele mês continua recusando (2026-11-03).
 - "Apagar os lançamentos de {mês}" na engrenagem, não embaixo da lista (2026-11-10).
+- 2027-01-01: mês fechado no meio do lançamento nunca faz perder o que foi digitado: o formulário
+  oferece **"Abrir, salvar e fechar de novo"** (`useReopenMonths`; fecha com a mesma resposta da sobra). Antes do toque, o aviso diz qual é o mês,
+  que ele abre e fecha, e se a sobra que foi levada muda o mês em uso.
 - XP de lançar gasto é **uma vez por mês**, seja qual for a categoria (ver `capital-missoes`).

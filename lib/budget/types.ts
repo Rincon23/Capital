@@ -223,6 +223,12 @@ export interface Expense {
   /** Required when categoryKind is 'topic'. */
   topicId?: string;
   description: string;
+  /**
+   * What the bank called it ("Minuto Pa 5573 G"), when it came from the banks. Kept apart from
+   * `description`, which is what the person says it was: while they said nothing the two are the
+   * same, and the form then opens "Descrição" empty (`ownText`).
+   */
+  bankDescription?: string;
   /** Always positive. */
   amount: number;
   /** ISO date (YYYY-MM-DD). */
@@ -262,6 +268,11 @@ export interface Expense {
   billMonth?: Month;
 }
 
+/** What the person wrote: empty while an entry only has the name the bank gave it. */
+export function ownText(text: string | undefined, bankDescription: string | undefined): string {
+  return text === undefined || text === bankDescription ? '' : text;
+}
+
 /** A "Reembolso" expense still not paid back, with the month it was recorded in. */
 export interface PendingReimbursable {
   month: Month;
@@ -279,6 +290,8 @@ export type InstallmentAccounting = 'installment' | 'upfront';
 export interface InstallmentPlan {
   id: string;
   name: string;
+  /** What the bank called it, when it came from the banks (see `Expense.bankDescription`). */
+  bankDescription?: string;
   categoryKind: CategoryKind;
   /** Required when categoryKind is 'topic'. */
   topicId?: string;

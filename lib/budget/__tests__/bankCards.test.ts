@@ -20,7 +20,6 @@ const today = '2027-01-01';
 const figures = (extra: Partial<BankCardFigures> = {}): BankCardFigures => ({
   cardId: 'amazon',
   balance: 858.47,
-  limit: 2530,
   updatedAt: '2026-12-31T20:00:00.000Z',
   bills: [
     { accountId: 'a', dueDate: '2026-12-08', total: 1547.21 },
@@ -124,7 +123,7 @@ describe('cardDebts: cada real uma vez', () => {
   const bills = cardBills([amazon, nubank], both, [], today);
 
   it('o cartão do banco deve o que o banco diz; o outro, as faturas em aberto', () => {
-    const byBank = [{ cardId: 'amazon', debt: 858.47, limit: null, updatedAt: '' }];
+    const byBank = [{ cardId: 'amazon', debt: 858.47, updatedAt: '' }];
     const debts = cardDebts({ bills, plans: [plan], cards: [amazon, nubank], byBank, today });
     // As parcelas do Amazon já estão no saldo do banco.
     expect(debts).toEqual({ card: -958.47, installments: 0 });

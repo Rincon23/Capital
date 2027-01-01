@@ -14,6 +14,7 @@ import {
   investmentTopicId,
   monthsTouchedBy,
   nextChargeDate,
+  ownText,
   parseAmountInput,
   resolveQuickCategories,
   resolveSpecialCategoryLabels,
@@ -32,7 +33,7 @@ import {
 } from '@/lib/budget';
 import { useCards } from '@/components/cards/CardsProvider';
 import { useOptionalSettings } from '@/components/providers/SettingsProvider';
-import { ClosedMonthsNotice, closedMonthsOf } from '@/components/card/ClosedMonthsNotice';
+import { ClosedMonthsNotice, closedMonthsOf, joinMonths } from '@/components/card/ClosedMonthsNotice';
 import { InstallmentOptions, MAX_INSTALLMENTS } from '@/components/card/InstallmentOptions';
 import { AmountInput } from '@/components/ui/AmountInput';
 import { BottomSheet } from '@/components/ui/BottomSheet';
@@ -41,6 +42,7 @@ import { CategoryPicker } from '@/components/ui/CategoryPicker';
 import { Chip } from '@/components/ui/Chip';
 import { useConfirm } from '@/components/ui/ConfirmSheet';
 import { TagPicker } from '@/components/tags/TagPicker';
+import { useReopenMonths } from './useReopenMonths';
 
 /** What happens to a new expense dated in an earlier month, said before it is saved. */
 function lateExpenseNotice(destination: LateExpenseDestination, from: Month): string {
@@ -141,6 +143,7 @@ export function ExpenseFormSheet({
   onDelete,
 }: ExpenseFormSheetProps) {
   const confirm = useConfirm();
+  const reopenMonths = useReopenMonths();
   const activeTopics = useMemo(
     () => topics.filter((t) => !t.archived).sort((a, b) => a.order - b.order),
     [topics],
@@ -171,7 +174,9 @@ export function ExpenseFormSheet({
         ? draft.topicId
         : (activeTopics.find((topic) => topic.id === defaultTopicId) ?? activeTopics[0])?.id),
   );
-  const [description, setDescription] = useState(prefill?.description ?? '');
+  // What the bank called it is shown beside the field, which waits for the person's own words.
+  const bankDescription = prefill?.bankDescription;
+  const [description, setDescription] = useState(ownText(prefill?.description, bankDescription));
   const [date, setDate] = useState(prefill?.date ?? defaultDateForMonth(month));
   const [singleInstallmentCard, setSingleInstallmentCard] = useState(
     prefill?.singleInstallmentCard ?? startOnCard ?? false,
@@ -251,9 +256,14 @@ export function ExpenseFormSheet({
   // Fixed and unforeseen costs are paid by every category: shown with the amount being typed.
   const shared = categoryKind === 'fixedCost' || categoryKind === 'unforeseen';
 
-  async function handleSubmit(event: React.FormEvent) {
+  function handleSubmit(event: React.FormEvent) {
     event.preventDefault();
     setClosed(null);
+    void save();
+  }
+
+  /** Saves what is typed, opening `reopen` just for it and closing them again. */
+  async function save(reopen: Month[] = []) {
     if (tagsOnly) {
       if (!onSaveTags) return;
       setSaving(true);
@@ -281,12 +291,13 @@ export function ExpenseFormSheet({
       return;
     }
 
-    // Without a description the entry is named after its category, never left blank.
-    const name = description.trim() || categoryLabel;
+    // Without a description the entry keeps the bank's name, or takes its category's: never blank.
+    const name = description.trim() || bankDescription || categoryLabel;
     const plan: InstallmentPlan | null = asPlan
       ? {
           id: crypto.randomUUID(),
           name,
+          ...(bankDescription ? { bankDescription } : {}),
           categoryKind,
           ...(needsTopic && topicId ? { topicId } : {}),
           firstDebitDate: installment.firstDebitDate,
@@ -302,24 +313,24 @@ export function ExpenseFormSheet({
       : null;
 
     if (plan) {
-      const blocked = monthsTouchedBy(plan).filter((m) => closedMonths.includes(m));
+      const blocked = monthsTouchedBy(plan).filter((m) => closedMonths.includes(m) && !reopen.includes(m));
       if (blocked.length > 0) {
         setErrors([]);
-        setClosed(blocked);
+        setClosed(joinMonths(reopen, blocked));
         return;
       }
     }
 
     setSaving(true);
     try {
-      if (plan && onSaveInstallment) {
-        await onSaveInstallment(plan);
-      } else {
+      await reopenMonths(reopen, async () => {
+        if (plan && onSaveInstallment) return onSaveInstallment(plan);
         await onSave({
           id: initial?.id ?? crypto.randomUUID(),
           categoryKind,
           topicId: needsTopic ? topicId : undefined,
           description: name,
+          ...(bankDescription ? { bankDescription } : {}),
           amount: parsedAmount,
           date,
           // With the card module off, an expense keeps whatever it already had.
@@ -341,12 +352,13 @@ export function ExpenseFormSheet({
           ...(prefill?.recurringId ? { recurringId: prefill.recurringId } : {}),
           tagIds,
         });
-      }
+      });
       onClose();
     } catch (err) {
       const blocked = closedMonthsOf(err);
-      if (blocked) setClosed(blocked);
-      else setErrors([err instanceof Error ? err.message : 'Não foi possível salvar. Tente novamente.']);
+      setErrors([]);
+      setClosed(blocked && joinMonths(reopen, blocked));
+      if (!blocked) setErrors([err instanceof Error ? err.message : 'Não foi possível salvar. Tente novamente.']);
     } finally {
       setSaving(false);
     }
@@ -458,6 +470,9 @@ export function ExpenseFormSheet({
 
           <label className="text-muted flex flex-col gap-1.5 text-sm font-medium">
             Descrição
+            {bankDescription && (
+              <span className="text-xs font-normal break-words">No banco: {bankDescription}</span>
+            )}
             <input
               type="text"
               value={description}
@@ -480,6 +495,7 @@ export function ExpenseFormSheet({
               value={date}
               onChange={(e) => {
                 setDate(e.target.value);
+                setClosed(null);
                 retarget(e.target.value, cardId);
               }}
               className="border-border bg-background text-foreground focus:ring-primary min-h-[44px] rounded-lg border px-3 py-2 text-base outline-none focus:ring-2"
@@ -544,7 +560,7 @@ export function ExpenseFormSheet({
 
         <TagPicker kind="expense" value={tagIds} onChange={setTagIds} />
 
-        {closed && <ClosedMonthsNotice months={closed} onNavigate={onClose} />}
+        {closed && <ClosedMonthsNotice months={closed} busy={saving} onReopen={() => void save(closed)} />}
 
         {errors.length > 0 && (
           <ul className="bg-danger-bg text-danger rounded-lg px-3 py-2 text-sm">

@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { TriangleAlert } from 'lucide-react';
 import {
@@ -13,9 +13,7 @@ import {
   billStateLabel,
   cardBillMonth,
   cardBillOf,
-  cardLimitUse,
   cardNameOf,
-  computeProgressState,
   currentMonthKey,
   formatBRL,
   formatDayMonth,
@@ -71,7 +69,6 @@ import { useSettings } from '@/components/providers/SettingsProvider';
 import { NotificationsSection } from '@/components/settings/NotificationsSection';
 import { Chip } from '@/components/ui/Chip';
 import { useConfirm } from '@/components/ui/ConfirmSheet';
-import { ProgressBar } from '@/components/ui/ProgressBar';
 import { Switch } from '@/components/ui/Switch';
 import { useToast } from '@/components/ui/Toast';
 import { useWallet } from '@/components/wallet/WalletProvider';
@@ -437,7 +434,7 @@ function BillTab({
           </p>
         )}
 
-        {card && <LimitBar card={card} snapshot={snapshot} debt={bank.debt} now={bank.now} />}
+        {card && <BankDebtLine card={card} snapshot={snapshot} now={bank.now} />}
 
         <BillPayButton bill={bill} onChanged={onChanged} />
       </section>
@@ -577,6 +574,7 @@ function BillTab({
           reimbursableEnabled={reimbursableEnabled}
           draft={{
             description: bank.launching.description,
+            bankDescription: bank.launching.description,
             amount: bank.launching.amount,
             date: bank.launching.date,
             singleInstallmentCard: true,
@@ -668,7 +666,6 @@ function useBankCard(card: CreditCard | null, month: Month, status: BillStatus, 
   }, [wanted, cardId, month, key]);
 
   return {
-    debt: on ? debt : null,
     /** A card no bank card is tied to: nothing checks its bill. */
     unlinked: on && debts !== null && cardId !== null && debt === null,
     check: wanted && check?.key === key ? check.value : null,
@@ -914,93 +911,19 @@ function BillPayButton({ bill, onChanged }: { bill: CardBill; onChanged: () => P
   );
 }
 
-/**
- * How much of the limit is still free, when the person chose to track one, and what the bank says
- * is used. A card tied to a bank uses the bank's number alone (the same as the Reserva's debt);
- * only when the bank sent none is the bar what was launched.
- */
-function LimitBar({
-  card,
-  snapshot,
-  debt,
-  now,
-}: {
-  card: CreditCard;
-  snapshot: Snapshot;
-  debt: BankCardDebt | null;
-  now: number;
-}) {
+/** What is owed on a card tied to a bank, by the bank: the same number as the Reserva's debt. */
+function BankDebtLine({ card, snapshot, now }: { card: CreditCard; snapshot: Snapshot; now: number }) {
   const byBank = snapshot.bankCards.find((item) => item.cardId === card.id);
-  const limitOfBank = byBank?.limit ?? card.limit ?? null;
-  if (byBank) {
-    const read = byBank.updatedAt ? `pelo banco, ${formatAgo(byBank.updatedAt, now)}` : 'pelo banco';
-    if (limitOfBank === null) {
-      return (
-        <p className="text-muted text-xs">
-          {formatBRL(byBank.debt)} em uso no cartão, {read}.
-        </p>
-      );
-    }
-    const use = cardLimitUse(limitOfBank, byBank.debt, 0);
-    return <LimitUse use={use} note={`${formatBRL(use.used)} em uso com as parcelas a vencer, ${read}.`} />;
-  }
-  const bankUsed = debt?.amount ?? null;
-  const bankLimit = debt?.creditLimit ?? null;
-  const when = debt?.updatedAt ? `, ${formatAgo(debt.updatedAt, now)}` : '';
-  if (card.limit === undefined && (bankUsed === null || bankLimit === null)) {
-    return bankUsed === null ? null : (
+  if (!byBank) return null;
+  return (
+    <div className="text-sm">
+      <p className="flex items-baseline justify-between gap-3">
+        <span className="text-muted">Dívida total no banco</span>
+        <span className="text-foreground font-semibold tabular-nums">{formatBRL(byBank.debt)}</span>
+      </p>
       <p className="text-muted text-xs">
-        No banco: {formatBRL(bankUsed)} usados{when}.
+        Já com as parcelas a vencer{byBank.updatedAt ? `, ${formatAgo(byBank.updatedAt, now)}` : ''}.
       </p>
-    );
-  }
-  // The bills of this card still to pay, and those after the open one (instalments, and a purchase
-  // in 1× moved ahead by hand): all of it is limit in use.
-  const unpaid = snapshot.bills.filter((bill) => bill.cardId === card.id && !bill.paid);
-  const sumOf = (bills: CardBill[]) => bills.reduce((sum, bill) => sum + bill.total, 0);
-  const use =
-    card.limit !== undefined
-      ? cardLimitUse(
-          card.limit,
-          sumOf(unpaid.filter((bill) => !bill.future)),
-          sumOf(unpaid.filter((bill) => bill.future)),
-        )
-      : cardLimitUse(bankLimit ?? 0, bankUsed ?? 0, 0);
-
-  return (
-    <LimitUse
-      use={use}
-      note={card.limit !== undefined ? 'já sem as faturas e parcelas a vencer' : 'pelo que o banco diz'}
-    >
-      {bankUsed !== null && (
-        <p className="text-muted text-xs">
-          No banco: {formatBRL(bankUsed)} usados{bankLimit !== null ? ` de ${formatBRL(bankLimit)}` : ''}
-          {when}.
-        </p>
-      )}
-    </LimitUse>
-  );
-}
-
-function LimitUse({
-  use,
-  note,
-  children,
-}: {
-  use: ReturnType<typeof cardLimitUse>;
-  note: string;
-  children?: ReactNode;
-}) {
-  return (
-    <div className="flex flex-col gap-1.5" data-tour="cartao-limite">
-      <p className={`text-sm font-medium ${use.over ? 'text-danger' : 'text-foreground'}`}>
-        {use.over
-          ? `${formatBRL(Math.abs(use.available))} acima do limite`
-          : `${formatBRL(use.available)} de ${formatBRL(use.limit)} disponíveis`}
-      </p>
-      <ProgressBar usedPct={use.usedPct} state={use.over ? 'danger' : computeProgressState(use.usedPct)} />
-      <p className="text-muted text-xs">{note}</p>
-      {children}
     </div>
   );
 }
@@ -1290,7 +1213,7 @@ function CardsTab({ snapshot, onChanged }: { snapshot: Snapshot; onChanged: () =
         {cards.length === 0 ? (
           <div className="border-border bg-card flex flex-col gap-3 rounded-xl border p-4 text-sm shadow-sm">
             <p className="text-muted">
-              Cadastre seu cartão para saber quando a fatura vence e acompanhar o limite.
+              Cadastre seu cartão para saber quando a fatura vence.
             </p>
             <button
               type="button"
@@ -1322,7 +1245,6 @@ function CardsTab({ snapshot, onChanged }: { snapshot: Snapshot; onChanged: () =
                       {card.notifyEnabled
                         ? notifyBeforeLabel(card.notifyBeforeDays).toLowerCase()
                         : 'sem aviso'}
-                      {card.limit !== undefined && ` · limite de ${formatBRL(card.limit)}`}
                     </p>
                   </div>
                   <span className="text-muted shrink-0 text-sm">Editar</span>

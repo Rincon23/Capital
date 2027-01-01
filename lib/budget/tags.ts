@@ -180,7 +180,7 @@ export interface EntryFilter {
   categories?: readonly QuickCategoryKey[];
   /** Tag ids of the entry's kind ("ou" among them). */
   tagIds: readonly string[];
-  /** Found in the description (or the source) or in the name of one of the entry's tags. */
+  /** Found in the description (or the source), in what the bank called it or in the name of one of the entry's tags. */
   search: string;
   /** The account's tags, to search by name. */
   tags?: readonly Tag[];
@@ -234,7 +234,7 @@ export function expenseMatches(expense: Expense, filter: EntryFilter): boolean {
     (categories.length === 0 || categories.includes(quickCategoryKey(expense))) &&
     matchesTags(expense.tagIds, filter.tagIds) &&
     matchesDates(expenseListDate(expense), filter.dates) &&
-    textMatches(expense.description, expense.tagIds, filter)
+    textMatches(`${expense.description}\n${expense.bankDescription ?? ''}`, expense.tagIds, filter)
   );
 }
 

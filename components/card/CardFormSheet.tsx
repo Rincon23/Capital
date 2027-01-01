@@ -3,7 +3,6 @@
 import { useState } from 'react';
 import { Info } from 'lucide-react';
 import {
-  amountToInputValue,
   billClosingDate,
   billDueDate,
   CARD_NOTIFY_BEFORE_OPTIONS,
@@ -12,12 +11,11 @@ import {
   formatDayMonth,
   formatMonthName,
   formatWeekdayDayMonth,
-  parseAmountInput,
   todayISO,
   type CardDays,
   type CreditCard,
 } from '@/lib/budget';
-import { AmountField, selectOnFocus } from '@/components/ui/AmountInput';
+import { selectOnFocus } from '@/components/ui/AmountInput';
 import { BottomSheet } from '@/components/ui/BottomSheet';
 import { Chip } from '@/components/ui/Chip';
 import { Switch } from '@/components/ui/Switch';
@@ -38,7 +36,7 @@ export interface BankCardDays {
 
 /**
  * A registered card: the name, the day the bill is due, the day it closes (optional: "Não sei"),
- * the notice and, if wanted, the limit. With Bancos, the days the bank says, to use with a tap.
+ * and the notice. With Bancos, the days the bank says, to use with a tap.
  */
 export function CardFormSheet({
   initial,
@@ -67,7 +65,6 @@ export function CardFormSheet({
   const [notifyEnabled, setNotifyEnabled] = useState(initial?.notifyEnabled ?? true);
   const [notifyBeforeDays, setNotifyBeforeDays] = useState(initial?.notifyBeforeDays ?? 1);
   const [isDefault, setIsDefault] = useState(initial?.isDefault ?? isFirst);
-  const [limit, setLimit] = useState(initial?.limit === undefined ? '' : amountToInputValue(initial.limit));
   const [errors, setErrors] = useState<string[]>([]);
   const [saving, setSaving] = useState(false);
 
@@ -78,7 +75,6 @@ export function CardFormSheet({
     day >= 1 && day <= 31 && closingValid
       ? previewLine({ dueDay: day, dueMonth, ...(closing ? { closingDay: closing } : {}) }, todayISO())
       : null;
-  const parsedLimit = parseAmountInput(limit);
   // "Usar" only when the bank says something these fields do not have yet.
   const suggestion =
     bankDays &&
@@ -93,7 +89,6 @@ export function CardFormSheet({
     if (!name.trim()) problems.push('Dê um nome ao cartão (Nubank, Itaú...).');
     if (!(day >= 1 && day <= 31)) problems.push('O dia do vencimento vai de 1 a 31.');
     if (!closingValid) problems.push('O dia do fechamento vai de 1 a 31. Se não souber: Não sei.');
-    if (limit.trim() && !(parsedLimit > 0)) problems.push('O limite deve ser maior que zero.');
     if (problems.length > 0) {
       setErrors(problems);
       return;
@@ -110,7 +105,8 @@ export function CardFormSheet({
         notifyEnabled,
         notifyBeforeDays,
         isDefault,
-        ...(parsedLimit > 0 ? { limit: parsedLimit } : {}),
+        // No longer shown or asked; what was typed before is kept.
+        ...(initial?.limit === undefined ? {} : { limit: initial.limit }),
         ...(initial?.color ? { color: initial.color } : {}),
         order: initial?.order ?? order,
       });
@@ -214,17 +210,6 @@ export function CardFormSheet({
           </p>
         )}
         {preview && <p className="text-muted -mt-3 text-xs">{preview}</p>}
-
-        <label className="text-muted flex flex-col gap-1.5 text-sm font-medium">
-          Limite
-          <AmountField
-            value={limit}
-            onChange={setLimit}
-            placeholder="R$ 0,00"
-            className={`${INPUT} w-40`}
-          />
-          <span className="text-muted text-xs">Deixe em branco se não quiser acompanhar.</span>
-        </label>
 
         <div className="flex items-center justify-between gap-3">
           <div className="min-w-0">

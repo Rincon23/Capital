@@ -196,6 +196,8 @@ export const expenseSchema = z.object({
   categoryKind: categoryKindSchema,
   topicId: z.preprocess(absentAsUndefined, z.string().max(100).optional()),
   description: z.string().max(500),
+  /** What the bank called it; absent keeps what is stored. */
+  bankDescription: z.preprocess(absentAsUndefined, z.string().max(500).optional()),
   amount: z.number(),
   date: isoDate,
   singleInstallmentCard: z.boolean().optional(),
@@ -253,6 +255,8 @@ export const recurringExpenseSchema = z.object({
 export const installmentPlanSchema = z.object({
   id: z.string().min(1).max(100),
   name: z.string().min(1).max(200),
+  /** What the bank called it; absent keeps what is stored. */
+  bankDescription: z.preprocess(absentAsUndefined, z.string().max(500).optional()),
   categoryKind: categoryKindSchema,
   topicId: z.preprocess(absentAsUndefined, z.string().max(100).optional()),
   firstDebitDate: isoDate,

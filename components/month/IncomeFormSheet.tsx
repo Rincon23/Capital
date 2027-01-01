@@ -17,9 +17,11 @@ import {
 import { AmountInput } from '@/components/ui/AmountInput';
 import { BottomSheet } from '@/components/ui/BottomSheet';
 import { Chip } from '@/components/ui/Chip';
+import { ClosedMonthsNotice, closedMonthsOf, joinMonths } from '@/components/card/ClosedMonthsNotice';
 import { useConfirm } from '@/components/ui/ConfirmSheet';
 import { Switch } from '@/components/ui/Switch';
 import { TagPicker } from '@/components/tags/TagPicker';
+import { useReopenMonths } from './useReopenMonths';
 
 interface IncomeFormSheetProps {
   month: Month;
@@ -51,6 +53,7 @@ export function IncomeFormSheet({
   onDelete,
 }: IncomeFormSheetProps) {
   const confirm = useConfirm();
+  const reopenMonths = useReopenMonths();
   const [amount, setAmount] = useState(initial ? amountToInputValue(initial.amount) : '');
   const [source, setSource] = useState(initial?.source ?? '');
   const [date, setDate] = useState(initial?.date ?? defaultDateForMonth(month));
@@ -64,10 +67,17 @@ export function IncomeFormSheet({
   );
   const offerTopics = activeTopics.length > 0;
   const [error, setError] = useState<string | null>(null);
+  const [closed, setClosed] = useState<Month[] | null>(null);
   const [saving, setSaving] = useState(false);
 
-  async function handleSubmit(event: React.FormEvent) {
+  function handleSubmit(event: React.FormEvent) {
     event.preventDefault();
+    setClosed(null);
+    void save();
+  }
+
+  /** Saves what is typed, opening `reopen` just for it and closing them again. */
+  async function save(reopen: Month[] = []) {
     if (tagsOnly) {
       if (!onSaveTags) return;
       setSaving(true);
@@ -100,18 +110,22 @@ export function IncomeFormSheet({
     setSaving(true);
     try {
       const id = initial?.id ?? crypto.randomUUID();
-      await onSave({
-        id,
-        source: source.trim(),
-        amount: parsedAmount,
-        date,
-        ...(target ? { topicId: target } : {}),
-        tagIds,
-        repeatId: repeating ? (initial?.repeatId ?? id) : null,
-      });
+      await reopenMonths(reopen, () =>
+        onSave({
+          id,
+          source: source.trim(),
+          amount: parsedAmount,
+          date,
+          ...(target ? { topicId: target } : {}),
+          tagIds,
+          repeatId: repeating ? (initial?.repeatId ?? id) : null,
+        }),
+      );
       onClose();
-    } catch {
-      setError('Não foi possível salvar. Tente novamente.');
+    } catch (err) {
+      const blocked = closedMonthsOf(err);
+      setClosed(blocked && joinMonths(reopen, blocked));
+      setError(blocked ? null : 'Não foi possível salvar. Tente novamente.');
     } finally {
       setSaving(false);
     }
@@ -214,13 +228,18 @@ export function IncomeFormSheet({
             <input
               type="date"
               value={date}
-              onChange={(e) => setDate(e.target.value)}
+              onChange={(e) => {
+                setDate(e.target.value);
+                setClosed(null);
+              }}
               className="border-border bg-background text-foreground focus:ring-primary min-h-[44px] rounded-lg border px-3 py-2 text-base outline-none focus:ring-2"
             />
           </label>
         </fieldset>
 
         <TagPicker kind="income" value={tagIds} onChange={setTagIds} />
+
+        {closed && <ClosedMonthsNotice months={closed} busy={saving} onReopen={() => void save(closed)} />}
 
         {error && <p className="bg-danger-bg text-danger rounded-lg px-3 py-2 text-sm">{error}</p>}
 

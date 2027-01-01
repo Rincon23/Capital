@@ -187,6 +187,7 @@ describe("the month's check", () => {
       categoryKind: 'topic' as const,
       topicId: diversos,
       description: 'Mercado',
+      bankDescription: 'Assai Atacadista',
       amount: item.amount,
       date: item.date,
       singleInstallmentCard: true,
@@ -194,8 +195,10 @@ describe("the month's check", () => {
     };
     await applyReviewAction(deps, { action: 'expense', transactionIds: item.transactionIds, month, expense });
 
+    // An edit that does not send the bank's name never loses it.
+    await repo.saveExpense(month, { ...expense, bankDescription: undefined, source: 'import' });
     const saved = (await repo.getMonth(month))!.expenses.find((entry) => entry.id === expense.id);
-    expect(saved).toMatchObject({ amount: 87.96, cardId: 'nubank', singleInstallmentCard: true, source: 'import' });
+    expect(saved).toMatchObject({ description: 'Mercado', bankDescription: 'Assai Atacadista', amount: 87.96, cardId: 'nubank', singleInstallmentCard: true, source: 'import' });
     expect(await outcomeOf('mercado')).toEqual({ outcome: 'expense', entryId: expense.id });
     // Launched, it confers: "✓ Lançado: Mercado".
     expect((await check(deps)).expenses.matched).toEqual([

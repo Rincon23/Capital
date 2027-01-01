@@ -236,6 +236,7 @@ export class PostgresWalletRepository implements WalletRepository {
     return rows.map((row) => ({
       id: row.id,
       name: row.name,
+      ...(row.bankDescription ? { bankDescription: row.bankDescription } : {}),
       categoryKind: row.categoryKind,
       ...(row.topicId ? { topicId: row.topicId } : {}),
       firstDebitDate: row.firstDebitDate,
@@ -764,7 +765,11 @@ export class PostgresWalletRepository implements WalletRepository {
 
     // The bill of "Contas do mês" a purchase came from is set when it is created; an edit from the
     // Cartão, which does not know about it, keeps it.
-    const link = plan.recurringId ? { recurringId: plan.recurringId } : {};
+    // The same for what the bank called it.
+    const link = {
+      ...(plan.recurringId ? { recurringId: plan.recurringId } : {}),
+      ...(plan.bankDescription ? { bankDescription: plan.bankDescription } : {}),
+    };
     await tx
       .insert(installments)
       .values({ userId: this.userId, id: plan.id, ...values, ...link })

@@ -402,8 +402,16 @@ imprevistos dizem "dividido entre as categorias" (sem total somado), e Reembolso
 orçamento dizem que não mexem nas categorias. Com Custos Fixos ou Imprevistos escolhido, o
 formulário mostra a divisão do valor digitado ("Cada categoria paga a sua parte: Prazeres
 R$ 200,00 · …"); com Investimentos, vira "Registrar investimento". Um
-gasto sem descrição leva o nome da categoria. Reembolso e Fora do orçamento, ao serem escolhidos,
+gasto sem descrição leva o nome da categoria (ou o nome do banco, quando veio de lá). Reembolso e Fora do orçamento, ao serem escolhidos,
 mostram uma linha curta (com o "Não recomendado") e o resto atrás de um ⓘ.
+
+**Mês fechado no meio do lançamento.** Se o mês do gasto, da compra parcelada ou da renda está
+fechado, o formulário fica como está, avisa em que mês a pessoa está mexendo, que ele abre e fecha de
+novo e se a sobra levada para o mês em uso muda junto (`reopeningEffects`), e oferece **"Abrir, salvar e
+fechar de novo"**: abre o mês,
+salva e fecha com a mesma resposta sobre a sobra (`withMonthsOpen`, `useReopenMonths`). Se salvar
+falhar, o mês fecha do mesmo jeito e nada do que foi digitado se perde. Em "Conferir com o banco", o
+"Lançar" de um toque pergunta antes.
 
 **Parcelar ao lançar o gasto.** Marcando "A compra foi no cartão?" e escolhendo o cartão, o
 formulário pergunta como você pagou: `À vista` ou `Parcelado`. Parcelado pede em quantas vezes
@@ -469,12 +477,6 @@ marcar, a de setembro e a de outubro aparecem somadas, cada uma na sua linha. A 
 que ela não tem vencimento nem aviso no celular, porque não há data para avisar. No banco ela é a
 constante `UNASSIGNED_CARD_ID` em `card_bill_payments.card_id`.
 
-**Limite (opcional).** Preenchido no cartão, a aba Fatura mostra "R$ 3.480 de R$ 5.000
-disponíveis" e uma barra, com `disponível = limite − faturas do cartão ainda não pagas − o que já
-está nas faturas seguintes` (as parcelas e as compras trocadas para elas). Em branco, **nada**
-aparece —
-a não ser com Bancos.
-
 **Com um banco ligado, vale o número do banco** (decisão do dono em 01/01/2027: esquecer de lançar
 uma compra é normal, mas a fatura e a dívida têm que ser as de verdade). Regras puras em
 `lib/budget/bankCards.ts`, leitura em `lib/server/banks/cardFigures.ts`, aplicadas em
@@ -489,13 +491,14 @@ uma compra é normal, mas a fatura e a dívida têm que ser as de verdade). Regr
   parcelados" fica só com os cartões sem banco. Saldo antigo continua valendo, com "há X dias".
 - **O que a pessoa marca como pago está pago:** a fatura marcada sai da dívida mesmo antes de o banco
   receber o pagamento, até uma semana depois do vencimento (aí o saldo já sabe).
-- **Limite:** usado + disponível do banco, o que vale de verdade (a pessoa pode ter baixado o limite
-  no app do banco), no lugar do limite digitado aqui.
+- **Sem limite do cartão** (retirado a pedido do dono em 01/01/2027): nem barra, nem campo no
+  cadastro. No lugar, a aba Fatura mostra "Dívida total no banco". O que já estava digitado fica em
+  `cards.limit`, sem uso; o limite do banco só aparece em "Ver tudo do banco".
 - Cartão sem banco ligado, "Não informado" ou conta sem acesso ao módulo: a soma do que foi lançado.
 
 **Mês fechado trava a compra inteira.** Uma compra parcelada com qualquer parcela em mês fechado
 não pode ser criada, editada nem excluída: o app recusa a operação inteira, diz quais meses estão
-no caminho e leva até eles, onde o "Reabrir mês" já existe. A recusa vale nos dois lados — o
+no caminho e oferece "Abrir, salvar (ou excluir) e fechar de novo". A recusa vale nos dois lados — o
 formulário não deixa salvar e `saveInstallment`/`deleteInstallment` respondem 409. Editar **uma
 parcela sozinha** num mês aberto continua liberado; tocar numa parcela pergunta antes se você
 quer editar a compra toda ou só aquele mês.
@@ -559,7 +562,7 @@ que funciona sem abrir o app (token assinado, igual ao "Realizado" dos lembretes
   só leitura, com a chave da própria pessoa, e serve **só para conferir** o que foi lançado no
   Capital: gastos e recebimentos (as quantidades de ações e cotas são conferidas no Invest +). Nenhum saldo,
   fatura, valor em aberto ou limite do banco aparece, a não ser os saldos das contas que a
-  pessoa marca para a Reserva, a fatura e o limite do banco **no Cartão** (abaixo) e o modo à
+  pessoa marca para a Reserva, a fatura e a dívida do banco **no Cartão** (abaixo) e o modo à
   parte **"Ver tudo do banco"** (abaixo).
   - **Configuração em 4 passos**, uma linha e um botão cada, e o app guarda em que passo a pessoa
     parou:
@@ -569,6 +572,8 @@ que funciona sem abrir o app (token assinado, igual ao "Realizado" dos lembretes
     3. colar o Client ID e o Client Secret, que a Pluggy confere antes de salvar;
     4. **"Trazer um banco"**: o app abre a janela da Pluggy (`/bancos/trazer`), onde a pessoa
        escolhe **um** banco do Meu Pluggy e autoriza, e volta para `/bancos`.
+       A janela tem perto de 1 MB: se em 12 s ela não abriu, o app avisa que a internet está lenta e
+       oferece "Tentar de novo" e "Voltar" (sem isso, fica só o carregando da Pluggy).
   - **"Ver como fazer"** em cada passo abre, numa folha, um vídeo vertical sem som com as telas
     (`public/videos/open-finance/parte-N.mp4`, 720×1280, com legendas no próprio vídeo): o passo 1
     abre a parte 1, o 2 a parte 2, o 3 a parte 2 a partir de 0:49 (quando o Client Secret aparece)
@@ -671,7 +676,9 @@ que funciona sem abrir o app (token assinado, igual ao "Realizado" dos lembretes
       mudança também está aqui, sem migração.
     - em "Falta no Capital", cada linha tem descrição, valor, data, banco e a categoria
       sugerida, com **"Lançar"** (um toque), o lápis (o formulário de gasto, de compra parcelada
-      ou de renda, já preenchido) e, embaixo, "Procurar nos gastos" e "Ignorar". Débito sugere
+      ou de renda, já preenchido, com a **Descrição vazia** para a pessoa dizer o que foi e
+      "No banco: …" ao lado; o nome do banco fica em `bank_description`, à parte, e a busca de
+      Lançamentos também acha por ele; sem descrição, ele aparece na lista) e, embaixo, "Procurar nos gastos" e "Ignorar". Débito sugere
       gasto, crédito sugere renda;
     - **"Procurar nos gastos"** (nos recebimentos, "Procurar nas rendas"): lista o que a pessoa
       lançou no mês (nos recebimentos, as rendas do mês e os "Reembolso", em aberto ou já

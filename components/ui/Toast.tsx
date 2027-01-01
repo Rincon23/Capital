@@ -278,6 +278,11 @@ function SwipeableToast({
   );
 }
 
+/** For a shared piece that may be rendered outside the app's shell: null there. */
+export function useOptionalToast(): ToastContextValue | null {
+  return useContext(ToastContext);
+}
+
 export function useToast(): ToastContextValue {
   const ctx = useContext(ToastContext);
   if (!ctx) throw new Error('useToast deve ser usado dentro de ToastProvider');

@@ -208,6 +208,13 @@ describe('filtro de Lançamentos', () => {
     expect(shown({ tagIds: ['mercado', 'viagem'], search: '' })).toEqual(['feira', 'padaria', 'hotel']);
   });
 
+  it('a busca também acha pelo nome que veio do banco', () => {
+    const pao = expense('pao', { description: 'Pão', bankDescription: 'Minuto Pa 5573 G' });
+    expect(expenseMatches(pao, { tagIds: [], search: 'minuto' })).toBe(true);
+    expect(expenseMatches(pao, { tagIds: [], search: 'pão' })).toBe(true);
+    expect(expenseMatches(pao, { tagIds: [], search: 'uber' })).toBe(false);
+  });
+
   it('por data: os dois dias contam, um lado só vale, e invertido também', () => {
     const days = ['2026-12-01', '2026-12-10', '2026-12-20'].map((date) => expense(date, { date }));
     const inDates = (from: string, to: string) =>

@@ -183,6 +183,7 @@ export function installmentExpense(plan: InstallmentPlan, number: number, dueDat
     installmentId: plan.id,
     installmentNumber: number,
   };
+  if (plan.bankDescription) expense.bankDescription = plan.bankDescription;
   if (plan.cardId) expense.cardId = plan.cardId;
   if (plan.topicId) expense.topicId = plan.topicId;
   if (plan.tagIds?.length) expense.tagIds = [...plan.tagIds];
@@ -252,6 +253,7 @@ export function upfrontExpense(plan: InstallmentPlan, date = upfrontDate(plan)):
     installmentId: plan.id,
     installmentNumber: 0,
   };
+  if (plan.bankDescription) expense.bankDescription = plan.bankDescription;
   if (plan.cardId) expense.cardId = plan.cardId;
   if (plan.topicId) expense.topicId = plan.topicId;
   if (plan.tagIds?.length) expense.tagIds = [...plan.tagIds];

@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { createPortal, preconnect } from 'react-dom';
 import { LoaderCircle } from 'lucide-react';
 import { registerBank, rememberReplaces } from '@/components/banks/bringBank';
 import { PageHeader } from '@/components/layout/PageHeader';
@@ -10,6 +11,9 @@ import { toStorageErrorMessage } from '@/lib/storage/errors';
 
 /** The Meu Pluggy connector: one connection per bank the person authorizes at meu.pluggy.ai. */
 const MEU_PLUGGY_CONNECTOR_ID = 200;
+
+/** Pluggy's window is about 1 MB: on a weak signal it takes minutes, showing only a spinner. */
+const SLOW_AFTER_MS = 12_000;
 
 /**
  * "Trazer um banco": Pluggy's own window (Pluggy Connect), the only way the free plan brings one.
@@ -28,10 +32,14 @@ const leave = () => window.location.replace('/bancos');
 
 function BringBank() {
   const [error, setError] = useState<string | null>(null);
+  /** The window is taking long to load: said over it, with a way out. */
+  const [slow, setSlow] = useState(false);
   const started = useRef(false);
 
   const open = useCallback(async () => {
     setError(null);
+    preconnect('https://connect.pluggy.ai');
+    const timer = window.setTimeout(() => setSlow(true), SLOW_AFTER_MS);
     try {
       const replaces = new URLSearchParams(window.location.search).get('troca');
       rememberReplaces(replaces);
@@ -73,6 +81,10 @@ function BringBank() {
       }).init();
     } catch (err) {
       setError(toStorageErrorMessage(err, 'Não foi possível abrir a janela dos bancos.'));
+    } finally {
+      // `init` ends when Pluggy's page is up; until then only its spinner shows.
+      window.clearTimeout(timer);
+      setSlow(false);
     }
   }, []);
 
@@ -111,6 +123,36 @@ function BringBank() {
           Abrindo a janela da Pluggy…
         </p>
       )}
+      {/* Last in the body, with the same top layer as Pluggy's window: it shows over it. */}
+      {slow &&
+        createPortal(
+          <div
+            role="status"
+            className="bg-card text-foreground border-border fixed inset-x-4 bottom-[calc(env(safe-area-inset-bottom)+1rem)] z-[2147483647] flex flex-col gap-3 rounded-xl border p-4 shadow-lg"
+          >
+            <p className="text-sm font-semibold">A janela da Pluggy ainda está carregando</p>
+            <p className="text-muted text-sm">
+              Ela é pesada e a internet parece lenta agora. Espere mais um pouco ou tente num Wi-Fi.
+            </p>
+            <div className="flex gap-3">
+              <button
+                type="button"
+                onClick={leave}
+                className="border-border min-h-[44px] flex-1 rounded-lg border px-4 text-sm font-medium"
+              >
+                Voltar
+              </button>
+              <button
+                type="button"
+                onClick={() => window.location.reload()}
+                className="bg-primary text-primary-foreground min-h-[44px] flex-1 rounded-lg px-4 text-sm font-semibold"
+              >
+                Tentar de novo
+              </button>
+            </div>
+          </div>,
+          document.body,
+        )}
     </div>
   );
 }

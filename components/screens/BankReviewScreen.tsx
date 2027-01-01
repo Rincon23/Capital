@@ -18,6 +18,10 @@ import { IconTile } from '@/components/ui/IconTile';
 import { InfoTip } from '@/components/ui/InfoTip';
 import { ProgressBar } from '@/components/ui/ProgressBar';
 import { useToast } from '@/components/ui/Toast';
+import { useConfirm } from '@/components/ui/ConfirmSheet';
+import { closedMonthsOf } from '@/components/card/ClosedMonthsNotice';
+import { useReopenMonths } from '@/components/month/useReopenMonths';
+import { reopeningEffects, reopeningEffectText, reopeningText } from '@/lib/storage/reopenMonths';
 import { useWallet, WalletProvider } from '@/components/wallet/WalletProvider';
 import {
   entryDescription,
@@ -34,6 +38,7 @@ import {
   type ReviewSide,
 } from '@/lib/banks';
 import {
+  currentMonthKey,
   formatBRL,
   formatDayMonth,
   formatMonthLabel,
@@ -130,6 +135,8 @@ function Review() {
   const { cards } = useCards();
   const { snapshot, refresh: refreshWallet } = useWallet();
   const { showToast } = useToast();
+  const confirm = useConfirm();
+  const reopenMonths = useReopenMonths();
   const [review, setReview] = useState<BankReview | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
@@ -210,7 +217,20 @@ function Review() {
   async function tap(item: ReviewItem, action: BankReviewAction, done: string) {
     setBusy(item.key);
     try {
-      await send(action);
+      try {
+        await send(action);
+      } catch (err) {
+        // A closed month: opened just for this, if the person says so, and closed again.
+        const closed = closedMonthsOf(err);
+        if (!closed) throw err;
+        const again = await confirm({
+          title: 'Esse mês está fechado',
+          message: `${reopeningText(closed)} ${reopeningEffectText(await reopeningEffects(closed, currentMonthKey()))}`,
+          confirmLabel: 'Abrir e fechar de novo',
+        });
+        if (!again) return;
+        await reopenMonths(closed, () => send(action));
+      }
       showToast(done);
     } catch (err) {
       showToast(toStorageErrorMessage(err, 'Não foi possível concluir.'), 'error');
@@ -227,9 +247,12 @@ function Review() {
     date: item.date,
   });
 
+  // What the bank called it (a Pix sent, whom it went to) stands for the description until the person
+  // writes one: the form opens it empty, and "Lançar" straight from the list keeps the bank's name.
+  const bankNamed = (name: string) => ({ description: name, bankDescription: name });
+
   const draftOf = (item: ReviewItem): Partial<Expense> => ({
-    // A Pix sent is named after whom it went to, when a bank said it.
-    description: item.counterpart ?? entryDescription(item.description),
+    ...bankNamed(item.counterpart ?? entryDescription(item.description)),
     amount: item.partial?.remaining ?? item.amount,
     date: item.date,
     ...(item.category ? { categoryKind: item.category.categoryKind, topicId: item.category.topicId } : {}),
@@ -243,6 +266,7 @@ function Review() {
     const card = cards.find((candidate) => candidate.id === item.cardId);
     return {
       name: entryDescription(item.description),
+      bankDescription: entryDescription(item.description),
       ...(item.category ? { categoryKind: item.category.categoryKind, topicId: item.category.topicId } : {}),
       purchaseDate: split.purchaseDate,
       // The Capital's own rule for the first charge of a purchase made that day on that card.

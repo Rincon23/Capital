@@ -1,6 +1,6 @@
 ---
 name: capital-cartao
-description: Módulo Cartão do Capital + — cartões de crédito, a pergunta "A compra foi no cartão?", compras parceladas (contar tudo no mês ou uma parcela por mês), adiantar parcelas, a fatura de cada mês, "Fatura paga", a fatura "Não informado", limite, vencimento e os avisos da fatura no celular. Use para qualquer pedido sobre cartão, fatura, parcelamento ou parcelas.
+description: Módulo Cartão do Capital + — cartões de crédito, a pergunta "A compra foi no cartão?", compras parceladas (contar tudo no mês ou uma parcela por mês), adiantar parcelas, a fatura de cada mês, "Fatura paga", a fatura "Não informado", vencimento e os avisos da fatura no celular. Use para qualquer pedido sobre cartão, fatura, parcelamento ou parcelas.
 ---
 
 # Cartão
@@ -12,7 +12,7 @@ Leia antes a skill `capital-base`. Depende de Lançamentos. **Tudo do cartão é
 
 `/cartao`, três abas no jeito de um app de banco (`?aba=fatura|parcelados|cartoes`):
 **Fatura** (um mês por vez, troca deslizando), **Parcelados** (os meses à frente, compras em
-andamento, "+" para uma compra parcelada que já vinha sendo paga) e **Cartões** (cadastro, limite,
+andamento, "+" para uma compra parcelada que já vinha sendo paga) e **Cartões** (cadastro,
 dia do vencimento, aviso). Os antigos `/carteira/cartoes` e `/carteira/parcelados` redirecionam.
 
 ## Onde está no código
@@ -21,7 +21,7 @@ dia do vencimento, aviso). Os antigos `/carteira/cartoes` e `/carteira/parcelado
 - Peças: `components/card/*` (`CardFormSheet`, `InstallmentFormSheet`, `InstallmentEditor`,
   `InstallmentOptions`, `AdvanceInstallmentSheet`, `ClosedMonthsNotice`), `components/cards/CardsProvider.tsx`,
   `components/ui/CardPicker.tsx`; a parte de cartão do `components/month/ExpenseFormSheet.tsx`.
-- Regras puras: `lib/budget/bill.ts` (a fatura), `cards.ts` (vencimento, limite disponível),
+- Regras puras: `lib/budget/bill.ts` (a fatura), `cards.ts` (vencimento),
   `installments.ts` (`activeChargeRange`, `paid_count`, `advanced_count`).
 - Servidor: `lib/server/walletRepository.ts` (`saveCard`, `deleteCard`, `payBill`, `unpayBill`,
   `saveCardSettings`, `saveInstallment`, `advanceInstallment`, `replaceExpenseWithInstallment`,
@@ -54,17 +54,17 @@ dia do vencimento, aviso). Os antigos `/carteira/cartoes` e `/carteira/parcelado
   abertas de meses diferentes aparecem somadas, cada uma na sua linha, e os avisos insistem.
   "Não informado" funciona como um cartão (`UNASSIGNED_CARD_ID`), só não tem vencimento nem aviso.
 - **Mês fechado trava a compra inteira**: parcelado com parcela em mês fechado não pode ser criado,
-  editado nem excluído (formulário e API 409), e a tela leva até o mês para "Reabrir". Editar uma
+  editado nem excluído (formulário e API 409), e o formulário oferece "Abrir, salvar e fechar de novo". Editar uma
   parcela sozinha num mês aberto pode.
 - Vencimento sempre calculado: dia do cartão no mês seguinte (ou no mesmo), último dia em mês
   curto, **sábado/domingo passa para segunda** (feriado não). Excluir cartão não apaga compras: vão
   para "Não informado".
-- Limite é opcional; em branco nada aparece. `disponível = limite − faturas em aberto − parcelas futuras`.
+- **O limite do cartão não aparece nem é pedido** (2027-01-01); `cards.limit` ficou no banco, sem uso.
 - Avisos: antecedência por cartão (no dia, 1, 2, 3, 5 ou 7 dias), no vencimento e, até marcar como
   paga, uma vez por dia por até uma semana. Horário e "insistir" na engrenagem.
 - Com o módulo Bancos (só para quem tem acesso): linha "N compras do banco não estão aqui ·
   Conferir", ⚠ "Sem conferir com o banco" em cartão sem ligação. **Com banco ligado vale o número do banco** (`lib/budget/bankCards.ts`): total da fatura
-  fechada, dívida e barra do limite. A conferência é do chat `capital-bancos`.
+  fechada e dívida. A conferência é do chat `capital-bancos`.
 
 ## Decisões do dono
 
@@ -75,10 +75,11 @@ dia do vencimento, aviso). Os antigos `/carteira/cartoes` e `/carteira/parcelado
 - 2026-11-10: dívida vinda do banco — escolheu "Mostrar ao lado" (trocado em 2027-01-01).
 - 2027-01-01: **a fatura e a dívida usam o banco, no lugar da soma** ("às vezes esquecemos de colocar
   e tá tudo bem", mas a dívida tem que ser a de verdade). Fechada = total do banco; aberta = soma do
-  lançado (o banco não manda); dívida e limite = saldo do banco, que já inclui as parcelas futuras
+  lançado (o banco não manda); dívida = saldo do banco, que já inclui as parcelas futuras
   (conferido com Nubank, BTG e Amazon). **Nunca some lançamentos na dívida de um cartão ligado**
   ("nunca bate"), nem com saldo antigo. Fatura que a pessoa marcou como paga fica paga e sai da dívida.
-  Limite em vigor = usado + disponível do banco (ele ajusta o limite no app do Nubank).
+- 2027-01-01: **o app não mostra limite de cartão** (vale sobre a barra do limite de 2026-12-06). No
+  lugar, "Dívida total no banco" nos cartões ligados.
 - 2026-12-06 (fase 2, "Aceito todas"):
   - **A fatura leva o nome do mês em que vence** (status: Aberta, Fechada, Atrasada, Paga, Próxima — um
     selo em cada fatura). Só a fatura aberta e as próximas mudam; **as que já passaram ficam como

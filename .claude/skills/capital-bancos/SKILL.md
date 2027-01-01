@@ -48,7 +48,7 @@ valor da cota e data sempre aparecem, com "Não veio" quando faltam).
 
 - **Serve só para conferir** o que foi lançado. **Nenhum saldo, fatura, valor em aberto ou limite
   do banco** aparece — exceto os saldos das contas marcadas para a Reserva, a fatura, a
-  dívida e o limite dos cartões ligados no Cartão e na Reserva (2027-01-01), e a tela à parte **"Ver tudo do banco"** (só leitura, nenhum botão
+  dívida dos cartões ligados no Cartão e na Reserva (2027-01-01), e a tela à parte **"Ver tudo do banco"** (só leitura, nenhum botão
   de lançar). Há teste garantindo que a resposta não leva esses valores.
 - **Nada entra em Lançamentos nem paga fatura sem um toque** da pessoa (um por item, sem "Lançar
   todos"). Nenhuma fatura sai sozinha.
@@ -85,6 +85,9 @@ valor da cota e data sempre aparecem, com "Não veio" quando faltam).
 - 2027-01-01: **assuma que todo cliente está no plano grátis da Pluggy.** Trazer um banco é sempre pela
   janela da Pluggy (`/bancos/trazer`, `pluggy-connect-sdk`), nunca `POST /items`. Só essa página tem
   os cabeçalhos que deixam a janela abrir (`next.config.ts`); entre e saia dela com `window.location`.
+- 2027-01-01: o nome que vem do banco fica em campo próprio (`bankDescription`, em gastos e
+  parcelados) e a **Descrição abre vazia** para a pessoa dizer o que foi, com "No banco: …" ao lado.
+  Enquanto ela não escreve, `description` é igual ao nome do banco (`ownText`) e a lista mostra ele.
 - **Pendente**: os termos do Meu Pluggy sobre amigos usando a própria chave dentro do app (e-mail
   para a Pluggy sem resposta registrada) — confira antes de abrir o módulo para quem não é beta tester.
 - Dica de dev: o agendador de hora em hora continua com o código de quando o servidor subiu.

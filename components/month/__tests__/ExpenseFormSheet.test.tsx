@@ -3,6 +3,9 @@ import { describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { DEFAULT_SPECIAL_CATEGORY_LABELS, type Expense, type TopicConfig } from '@/lib/budget';
 import { ConfirmProvider } from '@/components/ui/ConfirmSheet';
+import { ApiRequestError } from '@/lib/storage/apiClient';
+import { budgetRepository } from '@/lib/storage';
+import { reopeningEffects, reopeningEffectText } from '@/lib/storage/reopenMonths';
 import { ExpenseFormSheet } from '../ExpenseFormSheet';
 
 const TOPICS: TopicConfig[] = [
@@ -193,5 +196,102 @@ describe('ExpenseFormSheet com a data de um mês anterior', () => {
     fireEvent.change(screen.getByLabelText('Data'), { target: { value: '2026-08-30' } });
     await waitFor(() => expect(lateDestinationOf).toHaveBeenCalled());
     expect(screen.getByText('Conta em setembro, mesmo com data de agosto.')).toBeInTheDocument();
+  });
+});
+
+describe('ExpenseFormSheet com o nome que veio do banco', () => {
+  const draft: Partial<Expense> = {
+    description: 'Minuto Pa 5573 G',
+    bankDescription: 'Minuto Pa 5573 G',
+    amount: 49.5,
+    date: '2026-09-10',
+    categoryKind: 'topic',
+    topicId: 'diversos',
+  };
+
+  it('abre a Descrição vazia, mostra o nome do banco e guarda os dois', async () => {
+    const { onSave } = renderSheet({ draft });
+    const field = screen.getByLabelText(/Descrição/);
+    expect(field).toHaveValue('');
+    expect(screen.getByText('No banco: Minuto Pa 5573 G')).toBeInTheDocument();
+    fireEvent.change(field, { target: { value: 'Pão' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Salvar' }));
+    await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1));
+    expect(onSave.mock.calls[0][0]).toMatchObject({ description: 'Pão', bankDescription: 'Minuto Pa 5573 G' });
+  });
+
+  it('sem descrição, fica o nome do banco; ao editar, o que a pessoa escreveu aparece', async () => {
+    const { onSave } = renderSheet({ draft });
+    fireEvent.click(screen.getByRole('button', { name: 'Salvar' }));
+    await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1));
+    expect(onSave.mock.calls[0][0]).toMatchObject({ description: 'Minuto Pa 5573 G' });
+  });
+
+  it('editando, mostra o que a pessoa escreveu', () => {
+    renderSheet({ initial: { ...(draft as Expense), id: 'a', description: 'Pão' } });
+    expect(screen.getByLabelText(/Descrição/)).toHaveValue('Pão');
+  });
+});
+
+describe('ExpenseFormSheet com o mês fechado', () => {
+  const refused = () =>
+    new ApiRequestError('Dezembro 2026 está fechado.', 409, 'MONTH_CLOSED', { months: ['2026-12'] });
+  const draft: Partial<Expense> = { amount: 10, date: '2026-12-30', categoryKind: 'topic', topicId: 'diversos' };
+
+  function mockMonth(leftoversDropped: boolean) {
+    const calls: string[] = [];
+    vi.spyOn(budgetRepository, 'peekMonth').mockImplementation(async (month) => ({
+      month, incomes: [], expenses: [], carryIn: {}, topicsSnapshot: TOPICS, closed: month === '2026-12', leftoversDropped,
+    }));
+    vi.spyOn(budgetRepository, 'reopenMonth').mockImplementation(async (month) => void calls.push(`abre ${month}`));
+    vi.spyOn(budgetRepository, 'closeMonth').mockImplementation(
+      async (month, _next, drop) => void calls.push(`fecha ${month} ${drop}`),
+    );
+    return calls;
+  }
+
+  it('abre, salva o que estava escrito e fecha de novo, do jeito que estava', async () => {
+    const calls = mockMonth(true);
+    const onSave = vi.fn().mockRejectedValueOnce(refused()).mockImplementation(async () => void calls.push('salva'));
+    const onClose = vi.fn();
+    renderSheet({ month: '2026-12', draft, onSave, onClose });
+    fireEvent.change(screen.getByLabelText(/Descrição/), { target: { value: 'Pão de açúcar' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Salvar' }));
+
+    const again = await screen.findByRole('button', { name: 'Abrir, salvar e fechar de novo' });
+    expect(
+      screen.getByText('Você está mexendo em dezembro de 2026, que está fechado. O app abre o mês, salva e fecha de novo.'),
+    ).toBeInTheDocument();
+    expect(await screen.findByText(/O mês atual não muda/)).toBeInTheDocument();
+    expect(screen.getByLabelText(/Descrição/)).toHaveValue('Pão de açúcar');
+    expect(calls).toEqual([]);
+
+    fireEvent.click(again);
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(calls).toEqual(['abre 2026-12', 'salva', 'fecha 2026-12 true']);
+    expect(onSave.mock.calls[1][0]).toMatchObject({ description: 'Pão de açúcar', amount: 10 });
+  });
+
+  it('se salvar falhar, fecha o mês de novo e mantém o formulário', async () => {
+    const calls = mockMonth(false);
+    const onSave = vi.fn().mockRejectedValueOnce(refused()).mockRejectedValue(new Error('Caiu.'));
+    const onClose = vi.fn();
+    renderSheet({ month: '2026-12', draft, onSave, onClose });
+    fireEvent.click(screen.getByRole('button', { name: 'Salvar' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Abrir, salvar e fechar de novo' }));
+    expect(await screen.findByText('Caiu.')).toBeInTheDocument();
+    expect(calls).toEqual(['abre 2026-12', 'fecha 2026-12 false']);
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it('segue a sobra levada até o mês em uso, e para quando ela não foi levada', async () => {
+    mockMonth(false);
+    const effects = await reopeningEffects(['2026-12'], '2027-01');
+    expect(effects).toEqual([{ month: '2026-12', reaches: '2027-01' }]);
+    expect(reopeningEffectText(effects)).toBe(
+      'A sobra de dezembro de 2026 foi levada para janeiro de 2027: ela é refeita, e esse mês muda também.',
+    );
+    mockMonth(true);
+    expect(await reopeningEffects(['2026-12'], '2027-01')).toEqual([{ month: '2026-12', reaches: null }]);
   });
 });

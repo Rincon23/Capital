@@ -9,7 +9,6 @@ import {
   cardBillMonth,
   cardBillOf,
   cardBills,
-  cardLimitUse,
   DEFAULT_CARD_SETTINGS,
   dueLabel,
   lateBills,
@@ -215,23 +214,6 @@ describe('fatura depois da aberta', () => {
     expect(bills.find((bill) => bill.month === '2026-12')?.status).toBe('next');
     expect(openBills(bills).map((bill) => bill.month)).toEqual(['2026-10']);
     expect(openCardDebt(bills)).toBe(-200);
-  });
-});
-
-describe('limite do cartão', () => {
-  it('desconta as faturas em aberto e as parcelas que ainda vão cair', () => {
-    const use = cardLimitUse(5000, 1200, 320);
-    expect(use.used).toBe(1520);
-    expect(use.available).toBe(3480);
-    expect(use.over).toBe(false);
-    expect(use.usedPct).toBeCloseTo(0.304, 6);
-  });
-
-  it('estourado, diz quanto passou e enche a barra', () => {
-    const use = cardLimitUse(1000, 900, 340);
-    expect(use.available).toBe(-240);
-    expect(use.over).toBe(true);
-    expect(use.usedPct).toBe(1);
   });
 });
 

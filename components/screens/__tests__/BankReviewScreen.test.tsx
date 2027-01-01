@@ -24,7 +24,10 @@ vi.mock('@/components/providers/SettingsProvider', () => ({
   useSettings: () => ({ settings: mocks.settings, saveSettings: vi.fn().mockResolvedValue(undefined) }),
   useOptionalSettings: () => null,
 }));
-vi.mock('@/components/ui/Toast', () => ({ useToast: () => ({ showToast: mocks.showToast }) }));
+vi.mock('@/components/ui/Toast', () => ({
+  useToast: () => ({ showToast: mocks.showToast }),
+  useOptionalToast: () => ({ showToast: mocks.showToast }),
+}));
 vi.mock('@/components/ui/ConfirmSheet', () => ({ useConfirm: () => vi.fn() }));
 vi.mock('@/components/tags/TagPicker', () => ({ TagPicker: () => null }));
 vi.mock('@/lib/storage', () => ({

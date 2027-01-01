@@ -192,7 +192,7 @@ function jsonError(
 function errorResponse(err: unknown): Response {
   if (err instanceof HttpError) return jsonError(err.status, err.code, err.message, err.details);
   if (err instanceof ZodError) return jsonError(400, 'INVALID_INPUT', 'Dados inválidos.');
-  if (err instanceof MonthClosedError) return jsonError(409, 'MONTH_CLOSED', err.message);
+  if (err instanceof MonthClosedError) return jsonError(409, 'MONTH_CLOSED', err.message, { months: [err.month] });
   if (err instanceof MonthNotFoundError) return jsonError(404, 'MONTH_NOT_FOUND', err.message);
   if (err instanceof QuoteUnavailableError) return jsonError(502, 'QUOTE_UNAVAILABLE', err.message);
   console.error('[api]', err);

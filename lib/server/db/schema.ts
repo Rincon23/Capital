@@ -382,6 +382,8 @@ export const expenses = pgTable(
     categoryKind: text('category_kind').$type<CategoryKind>().notNull(),
     topicId: text('topic_id'),
     description: text('description').notNull(),
+    /** What the bank called it, when it came from the banks (see `Expense.bankDescription`). */
+    bankDescription: text('bank_description'),
     amount: numeric('amount', { mode: 'number' }).notNull(),
     date: date('date', { mode: 'string' }).notNull(),
     /** `Expense.singleInstallmentCard`: the purchase lands on the credit-card bill. */
@@ -527,6 +529,8 @@ export const installments = pgTable(
       .references(() => user.id, { onDelete: 'cascade' }),
     id: text('id').notNull(),
     name: text('name').notNull(),
+    /** What the bank called it, when it came from the banks (see `InstallmentPlan.bankDescription`). */
+    bankDescription: text('bank_description'),
     categoryKind: text('category_kind').$type<CategoryKind>().notNull(),
     topicId: text('topic_id'),
     firstDebitDate: date('first_debit_date', { mode: 'string' }).notNull(),
