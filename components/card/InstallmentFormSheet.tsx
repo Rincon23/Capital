@@ -10,6 +10,7 @@ import {
   nextChargeDate,
   ownText,
   parseAmountInput,
+  purchaseTotal,
   resolveSpecialCategoryLabels,
   todayISO,
   type CreditCard,
@@ -96,6 +97,8 @@ export function InstallmentFormSheet({
   const [total, setTotal] = useState(
     prefill?.totalAmount !== undefined ? amountToInputValue(prefill.totalAmount) : '',
   );
+  /** "De cada parcela": the amount typed is one charge, and the purchase is that times the count. */
+  const [perCharge, setPerCharge] = useState(false);
   const [purchaseDate, setPurchaseDate] = useState(prefill?.purchaseDate ?? prefill?.firstDebitDate ?? today);
   const [cardId, setCardId] = useState<string | undefined>(prefill ? prefill.cardId : defaultCard?.id);
   const [category, setCategory] = useState<CategoryValue>({
@@ -141,8 +144,8 @@ export function InstallmentFormSheet({
     setInstallment((current) => ({ ...current, firstDebitDate: chargeFor(day, card) }));
   }
 
-  const parsedTotal = parseAmountInput(total);
   const count = Number.parseInt(installment.count, 10);
+  const parsedTotal = purchaseTotal(parseAmountInput(total), count, perCharge);
   const validCount = count >= 2 && count <= MAX_INSTALLMENTS;
   // The charges that already fell, by the schedule the person typed: the number the "já pagas"
   // field starts from, and what says whether this purchase started before the app knew about it.
@@ -194,7 +197,7 @@ export function InstallmentFormSheet({
   async function save(reopen: Month[] = []) {
     const problems: string[] = [];
     if (!name.trim() && !bankDescription) problems.push('Escreva o nome da compra.');
-    if (!(parsedTotal > 0)) problems.push('O valor total deve ser maior que zero.');
+    if (!(parsedTotal > 0)) problems.push('O valor deve ser maior que zero.');
     if (!validCount) problems.push(`O número de parcelas vai de 2 a ${MAX_INSTALLMENTS}.`);
     if (category.categoryKind === 'topic' && !category.topicId) problems.push('Selecione uma categoria.');
     const advanced = undoAdvance ? 0 : (plan?.advancedCount ?? 0);
@@ -264,7 +267,7 @@ export function InstallmentFormSheet({
   return (
     <BottomSheet open title={plan ? 'Editar a compra' : 'Nova compra parcelada'} onClose={onClose}>
       <form onSubmit={handleSubmit} className="flex flex-col gap-5">
-        <AmountInput value={total} onChange={setTotal} label="Valor total da compra" autoFocus={!plan} />
+        <AmountInput value={total} onChange={setTotal} label={perCharge ? 'Valor de cada parcela' : 'Valor total da compra'} autoFocus={!plan} />
 
         <label className="text-muted flex flex-col gap-1.5 text-sm font-medium">
           Nome da compra
@@ -319,6 +322,8 @@ export function InstallmentFormSheet({
             setInstallment(next);
           }}
           totalAmount={parsedTotal}
+          perCharge={perCharge}
+          onPerCharge={setPerCharge}
           categoryLabel={categoryLabel}
           purchaseMonth={(purchaseDate || today).slice(0, 7)}
           lockedReason={paidCount > 0 ? LOCKED_ACCOUNTING : undefined}

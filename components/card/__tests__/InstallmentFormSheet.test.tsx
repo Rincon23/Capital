@@ -107,3 +107,18 @@ describe('editar uma compra parcelada', () => {
     await waitFor(() => expect(onDelete).toHaveBeenCalledTimes(1));
   });
 });
+
+describe('o valor de cada parcela', () => {
+  it('vira o total da compra, sem mexer no número digitado, e volta a ser o total', async () => {
+    const { onSave } = renderSheet({
+      plan: undefined,
+      draft: { name: 'Seguro', totalAmount: 124.6, count: 12, purchaseDate: '2026-12-24', categoryKind: 'topic', topicId: 'metas' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'De cada parcela' }));
+    expect(screen.getByLabelText('Valor de cada parcela')).toHaveValue('124,60');
+    expect(screen.getByText(/12× R\$\s124,60/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'O total' }));
+    fireEvent.click(screen.getByRole('button', { name: 'De cada parcela' }));
+    expect(await saved(onSave)).toMatchObject({ totalAmount: 1495.2, count: 12 });
+  });
+});

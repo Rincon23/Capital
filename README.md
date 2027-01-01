@@ -416,7 +416,8 @@ falhar, o mês fecha do mesmo jeito e nada do que foi digitado se perde. Em "Con
 **Parcelar ao lançar o gasto.** Marcando "A compra foi no cartão?" e escolhendo o cartão, o
 formulário pergunta como você pagou: `À vista` ou `Parcelado`. Parcelado pede em quantas vezes
 (2 a 120) e a primeira cobrança (já preenchida com o vencimento da fatura em que a compra cai,
-pela data dela), usa **a
+pela data dela), se o valor digitado é **"O total"** ou **"De cada parcela"** (12 × R$ 124,60 vira uma
+compra de R$ 1.495,20; `purchaseTotal`; o que se guarda é sempre o total), usa **a
 categoria que você escolheu no formulário** e oferece as duas formas de entrar no orçamento — que
 nunca se chamam "à vista", palavra que fica só para o pagamento:
 

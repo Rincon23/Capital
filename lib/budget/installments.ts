@@ -89,6 +89,11 @@ export function chargeAmount(plan: Pick<InstallmentPlan, 'totalAmount' | 'count'
   return last > 0 ? last : each;
 }
 
+/** What the purchase cost, from the amount typed: the whole of it, or what each of `count` charges is. */
+export function purchaseTotal(amount: number, count: number, perCharge: boolean): number {
+  return perCharge && count > 0 ? round2(amount * count) : amount;
+}
+
 /** The last charge date the plan still owns ("fim"). */
 export function installmentEndDate(plan: PlanShape): string {
   const dates = activeDueDates(plan);

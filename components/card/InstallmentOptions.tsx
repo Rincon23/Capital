@@ -8,6 +8,7 @@ import {
   type Month,
 } from '@/lib/budget';
 import { selectOnFocus } from '@/components/ui/AmountInput';
+import { Chip } from '@/components/ui/Chip';
 
 const INPUT =
   'border-border bg-background text-foreground focus:ring-primary min-h-[44px] rounded-lg border px-3 py-2 text-base outline-none focus:ring-2';
@@ -63,6 +64,8 @@ export function InstallmentOptions({
   lockedTo,
   paidCount,
   withoutFirstDebit = false,
+  perCharge = false,
+  onPerCharge,
 }: {
   value: InstallmentOptionsValue;
   onChange: (value: InstallmentOptionsValue) => void;
@@ -89,6 +92,10 @@ export function InstallmentOptions({
    * many times and how it enters the budget, and nothing about dates.
    */
   withoutFirstDebit?: boolean;
+  /** Whether the amount typed in the form is what each instalment is, not the whole purchase. */
+  perCharge?: boolean;
+  /** Offers that choice; the number typed stays as it is, and `totalAmount` follows. */
+  onPerCharge?: (perCharge: boolean) => void;
 }) {
   const count = Number.parseInt(value.count, 10);
   const valid = count >= 2 && count <= MAX_INSTALLMENTS && totalAmount > 0;
@@ -104,6 +111,15 @@ export function InstallmentOptions({
 
   return (
     <div className="border-border flex flex-col gap-4 rounded-xl border border-dashed p-3">
+      {onPerCharge && (
+        <div>
+          <p className="text-muted mb-2 text-sm font-medium">O valor que você digitou é</p>
+          <div className="flex flex-wrap gap-2">
+            <Chip label="O total" selected={!perCharge} onClick={() => onPerCharge(false)} />
+            <Chip label="De cada parcela" selected={perCharge} onClick={() => onPerCharge(true)} />
+          </div>
+        </div>
+      )}
       <div className="flex gap-3">
         <label className="text-muted flex flex-1 flex-col gap-1.5 text-sm font-medium">
           Em quantas vezes
@@ -168,6 +184,12 @@ export function InstallmentOptions({
               {count}× {formatBRL(each)}
             </span>
           </div>
+          {onPerCharge && (
+            <div className="flex items-baseline justify-between gap-2">
+              <span className="text-muted">Total da compra</span>
+              <span className="text-foreground text-sm font-semibold tabular-nums">{formatBRL(totalAmount)}</span>
+            </div>
+          )}
           {!withoutFirstDebit && due.length > 0 && (
             <p className="text-foreground truncate font-medium tracking-tight" aria-label="Meses da fatura">
               {stripOf(due)

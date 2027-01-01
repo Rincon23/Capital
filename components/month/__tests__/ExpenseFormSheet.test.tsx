@@ -295,3 +295,23 @@ describe('ExpenseFormSheet com o mês fechado', () => {
     expect(await reopeningEffects(['2026-12'], '2027-01')).toEqual([{ month: '2026-12', reaches: null }]);
   });
 });
+
+describe('ExpenseFormSheet parcelado', () => {
+  it('"De cada parcela" guarda o total; de volta a "À vista", vale o que foi digitado', async () => {
+    const onSaveInstallment = vi.fn().mockResolvedValue(undefined);
+    const { onSave } = renderSheet({ startOnCard: true, onSaveInstallment });
+    fireEvent.change(screen.getByLabelText(/valor em reais/i), { target: { value: '124,60' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Parcelado' }));
+    fireEvent.change(screen.getByLabelText('Em quantas vezes'), { target: { value: '12' } });
+    fireEvent.click(screen.getByRole('button', { name: 'De cada parcela' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Salvar' }));
+    await waitFor(() => expect(onSaveInstallment).toHaveBeenCalledTimes(1));
+    expect(onSaveInstallment.mock.calls[0][0]).toMatchObject({ totalAmount: 1495.2, count: 12 });
+
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Salvar' })).toBeEnabled());
+    fireEvent.click(screen.getByRole('button', { name: 'À vista' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Salvar' }));
+    await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1));
+    expect(onSave.mock.calls[0][0]).toMatchObject({ amount: 124.6 });
+  });
+});

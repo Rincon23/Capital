@@ -16,6 +16,7 @@ import {
   nextChargeDate,
   ownText,
   parseAmountInput,
+  purchaseTotal,
   resolveQuickCategories,
   resolveSpecialCategoryLabels,
   shiftMonth,
@@ -188,6 +189,8 @@ export function ExpenseFormSheet({
     prefill ? prefill.cardId : (defaultCard?.id ?? undefined),
   );
   const [splitting, setSplitting] = useState(Boolean(installmentDraft));
+  /** "De cada parcela": the amount typed is one charge, and the purchase is that times the count. */
+  const [perCharge, setPerCharge] = useState(false);
   const [installment, setInstallment] = useState(() => {
     // The first charge follows the card the form opened on, which is not always the default one.
     const chosen = cards.find((card) => card.id === cardId) ?? defaultCard;
@@ -229,7 +232,10 @@ export function ExpenseFormSheet({
   // line of a month, and turning it into a series would rewrite months it never touched.
   const canSplit = Boolean(onSaveInstallment) && onCard && (allowSplit ?? (!initial && !draft));
   const split = canSplit && splitting;
-  const parsedAmount = parseAmountInput(amount);
+  const typedAmount = parseAmountInput(amount);
+  const parsedAmount = split
+    ? purchaseTotal(typedAmount, Number.parseInt(installment.count, 10), perCharge)
+    : typedAmount;
   // A date of an earlier month may send the expense there: asked as soon as the date says so.
   const earlierDate =
     Boolean(lateDestinationOf) && /^\d{4}-\d{2}-\d{2}$/.test(date) && date.slice(0, 7) < month;
@@ -552,6 +558,8 @@ export function ExpenseFormSheet({
               value={installment}
               onChange={setInstallment}
               totalAmount={parsedAmount}
+              perCharge={perCharge}
+              onPerCharge={setPerCharge}
               categoryLabel={categoryLabel}
               purchaseMonth={date.slice(0, 7)}
             />

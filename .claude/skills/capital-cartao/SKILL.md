@@ -46,6 +46,8 @@ dia do vencimento, aviso). Os antigos `/carteira/cartoes` e `/carteira/parcelado
   absorve a diferença, a soma é sempre o total da compra. Nunca use `total / n` direto.
 - Editar uma compra parcelada não pode mudar cobrança, categoria nem parcelas já pagas que a pessoa não
   tocou. Ao criar, a 1ª cobrança segue a data e o cartão até a pessoa mexer nela.
+- O valor do parcelado pode ser digitado como **"O total"** (padrão) ou **"De cada parcela"**, ao lançar e
+  ao editar; trocar não mexe no número digitado, e a prévia mostra o total (pedido do dono, 2027-01-01).
 - Sem cartão cadastrado, a pergunta do cartão oferece "+ Cadastrar cartão" ali mesmo (`CardPicker`).
 - Adiantar parcelas: pergunta o desconto; as adiantadas saem do **fim**; o pago vira um lançamento
   "Adiantamento · …" (em "uma parcela por mês" conta na categoria; em "tudo no mês" entra como Fora
