@@ -532,6 +532,14 @@ export const bankReserveSchema = z.object({
   investments: z.array(z.string().min(1).max(100)).max(300),
 });
 
+const bankItemId = z.string().trim().min(1).max(100);
+
+/** Opening Pluggy's window; `replaces` is the bank being authorized again. */
+export const bankConnectSchema = z.object({ replaces: bankItemId.optional() });
+
+/** The item Pluggy's window created. */
+export const bankArrivedSchema = z.object({ itemId: bankItemId, replaces: bankItemId.optional() });
+
 /** A bank's name in the Capital; empty goes back to the suggested one. */
 export const bankRenameSchema = z.object({
   name: z

@@ -23,7 +23,7 @@ const allowedOrigins = listEnv('APP_ALLOWED_ORIGINS');
  * couldn't send data anywhere but back to this server. Next's inline bootstrap scripts need
  * 'unsafe-inline'; the dev server also needs eval and its websocket.
  */
-const CONTENT_SECURITY_POLICY = [
+const CONTENT_SECURITY_RULES = [
   "default-src 'self'",
   `script-src 'self' 'unsafe-inline'${isDev ? " 'unsafe-eval'" : ''}`,
   "style-src 'self' 'unsafe-inline'",
@@ -37,7 +37,21 @@ const CONTENT_SECURITY_POLICY = [
   "base-uri 'self'",
   "form-action 'self'",
   "object-src 'none'",
-].join('; ');
+];
+const CONTENT_SECURITY_POLICY = CONTENT_SECURITY_RULES.join('; ');
+
+/**
+ * The one page that shows Pluggy's window ("Trazer um banco"): the window is a frame of theirs, and
+ * from inside it the bank's page opens in a pop-up, which `same-origin` would cut off from it. The
+ * rest of the app stays closed; the page is always loaded whole, so these headers are the ones in force.
+ */
+const PLUGGY_WINDOW_HEADERS = [
+  {
+    key: 'Content-Security-Policy',
+    value: [...CONTENT_SECURITY_RULES, 'frame-src https://connect.pluggy.ai'].join('; '),
+  },
+  { key: 'Cross-Origin-Opener-Policy', value: 'same-origin-allow-popups' },
+];
 
 const SECURITY_HEADERS = [
   { key: 'Content-Security-Policy', value: CONTENT_SECURITY_POLICY },
@@ -68,7 +82,11 @@ const nextConfig: NextConfig = {
     proxyClientMaxBodySize: '8mb',
   },
   async headers() {
-    return [{ source: '/:path*', headers: SECURITY_HEADERS }];
+    return [
+      { source: '/:path*', headers: SECURITY_HEADERS },
+      // The last match wins, header by header.
+      { source: '/bancos/trazer', headers: PLUGGY_WINDOW_HEADERS },
+    ];
   },
 };
 

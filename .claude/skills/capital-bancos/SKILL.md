@@ -82,9 +82,9 @@ valor da cota e data sempre aparecem, com "Não veio" quando faltam).
 - 2026-12-30: **"Foi um reembolso"** no Pix recebido: separa o valor de uma compra já lançada (uma
   compra só no cartão, parte de outra pessoa) ou cria a compra, já como Reembolso recebido
   (`paybackFrom` / `payback`). Nunca vira renda nem conta em dobro.
-- **Pendente**: a Pluggy no plano grátis recusa `POST /items` (`CREATE_ITEMS_API_FREE_DISABLED`), então
-  "Trazer um banco" não funciona; precisa do **Connect Widget** da Pluggy (não feito). No Capital ainda
-  aparece um erro genérico.
+- 2027-01-01: **assuma que todo cliente está no plano grátis da Pluggy.** Trazer um banco é sempre pela
+  janela da Pluggy (`/bancos/trazer`, `pluggy-connect-sdk`), nunca `POST /items`. Só essa página tem
+  os cabeçalhos que deixam a janela abrir (`next.config.ts`); entre e saia dela com `window.location`.
 - **Pendente**: os termos do Meu Pluggy sobre amigos usando a própria chave dentro do app (e-mail
   para a Pluggy sem resposta registrada) — confira antes de abrir o módulo para quem não é beta tester.
 - Dica de dev: o agendador de hora em hora continua com o código de quando o servidor subiu.

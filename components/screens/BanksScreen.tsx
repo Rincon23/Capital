@@ -40,6 +40,7 @@ import {
   type BankConnection,
 } from '@/lib/banks';
 import type { BankAlertSettings, BankReviewCounts } from '@/lib/banks';
+import { bringBankHref, registerBank } from '@/components/banks/bringBank';
 import { banksRepository, type BanksOverviewResult } from '@/lib/storage';
 import { NotificationsSection } from '@/components/settings/NotificationsSection';
 import { Switch } from '@/components/ui/Switch';
@@ -107,8 +108,13 @@ function Banks() {
   }, [showToast]);
 
   useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    void load();
+    // On some phones the bank's page comes back here instead of to Pluggy's window, with the item.
+    const back = new URLSearchParams(window.location.search).get('itemId');
+    if (back) window.history.replaceState(null, '', '/bancos');
+    void (async () => {
+      if (back) await registerBank(back).catch(() => undefined);
+      await load();
+    })();
     const timer = window.setInterval(() => setNow(Date.now()), 30_000);
     return () => window.clearInterval(timer);
   }, [load]);
@@ -142,29 +148,14 @@ function Banks() {
     };
   }, [expensesOn, hasBanks, countsKey]);
 
-  async function bringBank() {
+  /**
+   * Pluggy's window opens on a page of its own, loaded from the server (never `router.push`): only
+   * that page is allowed to show it (see `next.config.ts`). `replaces` is the bank being authorized
+   * again, which leaves only when the new one arrives.
+   */
+  function bringBank(replaces?: BankConnection) {
     setBusy('connect');
-    try {
-      const { authorizeUrl } = await banksRepository.connect();
-      // The same window: Meu Pluggy sends the person back here when they finish.
-      window.location.assign(authorizeUrl);
-    } catch (err) {
-      showToast(toStorageErrorMessage(err, 'Não foi possível trazer o banco.'), 'error');
-      setBusy(null);
-    }
-  }
-
-  /** A bank that never arrived: out with the failed connection, and straight to a new authorization. */
-  async function retry(connection: BankConnection) {
-    setBusy('connect');
-    try {
-      await banksRepository.remove(connection.itemId);
-    } catch (err) {
-      showToast(toStorageErrorMessage(err, 'Não foi possível tentar de novo.'), 'error');
-      setBusy(null);
-      return;
-    }
-    await bringBank();
+    window.location.assign(bringBankHref(replaces?.itemId));
   }
 
   async function act(key: string, action: () => Promise<void>, done?: string) {
@@ -229,7 +220,7 @@ function Banks() {
         <Card tour="bancos-conexoes">
           <StepHeader step={4} title="Traga seus bancos para o Capital +" />
           <p className="text-muted text-sm">Escolha um dos bancos que você autorizou. Um por vez.</p>
-          <button type="button" className={primaryButton} disabled={busy !== null} onClick={() => void bringBank()}>
+          <button type="button" className={primaryButton} disabled={busy !== null} onClick={() => bringBank()}>
             {busy === 'connect' ? <LoaderCircle className="h-4 w-4 animate-spin" aria-hidden /> : <Landmark className="h-4 w-4" aria-hidden />}
             Trazer um banco
           </button>
@@ -285,14 +276,14 @@ function Banks() {
               now={now}
               busy={busy !== null}
               onRename={() => setRenaming(connection)}
-              onRetry={() => void retry(connection)}
+              onRetry={() => bringBank(connection)}
               onRenew={async () => {
                 const ok = await confirm({
                   title: 'Autorizar de novo',
-                  message: `${connection.name} sai e você autoriza de novo no Meu Pluggy.`,
+                  message: `Você autoriza ${connection.name} outra vez, e a conexão nova entra no lugar desta.`,
                   confirmLabel: 'Autorizar de novo',
                 });
-                if (ok) void retry(connection);
+                if (ok) bringBank(connection);
               }}
             />
           ))}
@@ -301,7 +292,7 @@ function Banks() {
               type="button"
               className={secondaryButton}
               disabled={busy !== null || atLimit}
-              onClick={() => void bringBank()}
+              onClick={() => bringBank()}
             >
               {busy === 'connect' ? (
                 <LoaderCircle className="h-4 w-4 animate-spin" aria-hidden />

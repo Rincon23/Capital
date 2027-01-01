@@ -54,7 +54,10 @@ export interface BanksRepository {
   getOverview(): Promise<BanksOverviewResult>;
   saveKey(clientId: string, clientSecret: string): Promise<void>;
   /** Creates the connection and answers where the person authorizes it (the screen goes there). */
-  connect(): Promise<{ authorizeUrl: string }>;
+  /** The token that opens Pluggy's window; `replaces` is the bank being authorized again. */
+  connect(replaces?: string): Promise<{ connectToken: string }>;
+  /** The bank Pluggy's window created: the Capital follows it from here. */
+  arrived(itemId: string, replaces?: string): Promise<void>;
   /** Reads what Pluggy has right away; answers the banks that brought something new. */
   sync(): Promise<{ changed: string[] }>;
   rename(itemId: string, name: string): Promise<void>;
@@ -93,8 +96,12 @@ export class HttpBanksRepository implements BanksRepository {
     return apiRequest('PUT', '/banks/key', { clientId, clientSecret });
   }
 
-  connect(): Promise<{ authorizeUrl: string }> {
-    return apiRequest('POST', '/banks/connections');
+  connect(replaces?: string): Promise<{ connectToken: string }> {
+    return apiRequest('POST', '/banks/connections', { replaces });
+  }
+
+  arrived(itemId: string, replaces?: string): Promise<void> {
+    return apiRequest('POST', '/banks/connections/arrived', { itemId, replaces });
   }
 
   sync(): Promise<{ changed: string[] }> {

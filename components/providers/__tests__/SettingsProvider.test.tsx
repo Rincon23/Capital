@@ -41,6 +41,8 @@ describe('SettingsProvider', () => {
       </SettingsProvider>,
     );
     await screen.findByText('pronto');
+    // `api` is set in an effect, which may run a moment after the text shows.
+    await waitFor(() => expect(api?.settings).toBeTruthy());
 
     const stale = api!.settings!;
     await act(async () => {
@@ -68,6 +70,8 @@ describe('SettingsProvider', () => {
       </SettingsProvider>,
     );
     await screen.findByText('pronto');
+    // `api` is set in an effect, which may run a moment after the text shows.
+    await waitFor(() => expect(api?.settings).toBeTruthy());
 
     const effective = { ...ALL_MODULES, banks: false };
     await act(async () => {

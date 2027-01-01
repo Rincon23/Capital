@@ -1204,13 +1204,6 @@ export class PostgresBanksRepository {
       .onConflictDoNothing();
   }
 
-  async setAuthorizeExpiry(itemId: string, authorizeExpiresAt: Date | null): Promise<void> {
-    await this.db
-      .update(bankConnections)
-      .set({ authorizeExpiresAt })
-      .where(and(eq(bankConnections.userId, this.userId), eq(bankConnections.itemId, itemId)));
-  }
-
   async updateConnection(itemId: string, update: ConnectionUpdate): Promise<void> {
     await this.db
       .update(bankConnections)

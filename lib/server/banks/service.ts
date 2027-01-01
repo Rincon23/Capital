@@ -6,8 +6,6 @@ import { HttpError } from '../httpError';
 import type { BankAccountDetails, BankInvestmentDetails } from '@/lib/banks/data';
 import {
   allBills,
-  authorizeUrlOf,
-  MEU_PLUGGY_CONNECTOR_ID,
   PluggyClient,
   pluggyApiKey,
   PluggyError,
@@ -17,6 +15,7 @@ import {
   type PluggyBill,
   type PluggyInvestment,
   type PluggyItem,
+  type PluggyReply,
   type PluggyTransaction,
 } from './pluggy';
 import type {
@@ -29,7 +28,7 @@ import type {
 
 /**
  * The Open Finance flows the screen drives: checking and saving the person's key, bringing a bank
- * (create the Meu Pluggy item, send the person to authorize it, read it when they come back),
+ * (open Pluggy's window, keep the item it creates, read it when the bank arrives),
  * removing one and disconnecting everything. Every call to Pluggy is made here, on the server.
  */
 
@@ -111,23 +110,24 @@ export function banksRedirectUri(): string | null {
   return /^https:\/\//i.test(uri) && !/^https:\/\/(localhost|127\.0\.0\.1)(:|\/|$)/i.test(uri) ? uri : null;
 }
 
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-
 /**
- * Step 4: creates the Meu Pluggy item and answers the address where the person picks one bank and
- * authorizes it. The address works for 4 minutes, so this runs only when they tap.
+ * Step 4: the token that opens Pluggy's own window (Pluggy Connect), where the person picks one bank
+ * and authorizes it. The free plan, which is everyone's here, creates an item only through that
+ * window (`POST /items` answers CREATE_ITEMS_API_FREE_DISABLED). The token lasts 30 minutes, so this
+ * runs when the window opens. `replaces` is the bank being authorized again: it doesn't count
+ * against the limit, since it leaves when the new one arrives.
  */
 export async function startConnection(
   repo: PostgresBanksRepository,
   userId: string,
   fetchImpl: FetchLike = fetch,
-  { pollMs = 1000, pollTimes = 10 }: { pollMs?: number; pollTimes?: number } = {},
-): Promise<{ authorizeUrl: string }> {
+  replaces: string | null = null,
+): Promise<{ connectToken: string }> {
   const redirectUri = banksRedirectUri();
   if (!redirectUri) {
-    throw new HttpError(503, 'NEEDS_HTTPS', 'Trazer bancos só funciona pelo endereço seguro (https) do Capital +.');
+    throw new HttpError(503, 'NEEDS_HTTPS', 'Trazer bancos só funciona pelo endereço seguro (https) do Capital +.');
   }
-  if ((await repo.itemIds()).length >= MEU_PLUGGY_LIMIT) {
+  if ((await repo.itemIds()).filter((id) => id !== replaces).length >= MEU_PLUGGY_LIMIT) {
     throw new HttpError(
       409,
       'LIMIT',
@@ -135,53 +135,53 @@ export async function startConnection(
     );
   }
   const client = await clientFor(repo, userId, fetchImpl);
-
-  let item: PluggyItem;
+  let reply: PluggyReply;
   try {
-    const reply = await client.call('POST', '/items', {
-      connectorId: MEU_PLUGGY_CONNECTOR_ID,
-      parameters: {},
-      oauthRedirectUri: redirectUri,
-      clientUserId: userId,
+    reply = await client.call('POST', '/connect_token', {
+      options: { clientUserId: userId, oauthRedirectUri: redirectUri },
     });
-    if (reply.status >= 300) {
-      // Pluggy's own reason, for whoever reads the server log (it never carries the key).
-      const refusal = pluggyErrorOf(reply);
-      console.warn(`[bancos] a Pluggy recusou criar o item: ${reply.status} ${refusal.code ?? ''} ${refusal.message}`);
-    }
-    if (reply.status >= 500) throw unavailable();
-    if (reply.status >= 300) {
-      throw new HttpError(
-        502,
-        'PLUGGY_REFUSED',
-        'A Pluggy não aceitou trazer o banco. Confira se o conector MeuPluggy está ativo na sua aplicação do dashboard.',
-      );
-    }
-    item = reply.body as PluggyItem;
-    if (typeof item?.id !== 'string' || !item.id) throw unavailable();
-  } catch (err) {
-    if (err instanceof HttpError) throw err;
+  } catch {
     throw unavailable();
   }
-  await repo.addPending(item.id, null);
+  const token = (reply.body as { accessToken?: unknown } | null)?.accessToken;
+  if (reply.status < 300 && typeof token === 'string' && token) return { connectToken: token };
+  // Pluggy's own reason, for whoever reads the server log (it never carries the key).
+  const refusal = pluggyErrorOf(reply);
+  console.warn(`[bancos] a Pluggy recusou abrir a janela: ${reply.status} ${refusal.code ?? ''} ${refusal.message}`);
+  if (reply.status >= 500 || reply.status < 300) throw unavailable();
+  throw new HttpError(502, 'PLUGGY_REFUSED', 'A Pluggy não deixou abrir a janela dos bancos. Tente de novo em alguns minutos.');
+}
 
-  let url = authorizeUrlOf(item);
-  for (let i = 0; !url && i < pollTimes; i++) {
-    await sleep(pollMs);
-    try {
-      item = await client.get<PluggyItem>(`/items/${encodeURIComponent(item.id)}`);
-      url = authorizeUrlOf(item);
-    } catch {
-      break;
-    }
+/**
+ * The item Pluggy's window created: from here on the Capital follows it (`refreshPending`). The id
+ * comes from the browser, so the item has to be there for this person's key and say it is theirs.
+ * With `replaces`, the old connection leaves only once the new bank was authorized.
+ */
+export async function registerConnection(
+  repo: PostgresBanksRepository,
+  userId: string,
+  itemId: string,
+  replaces: string | null = null,
+  fetchImpl: FetchLike = fetch,
+): Promise<void> {
+  const client = await clientFor(repo, userId, fetchImpl);
+  let reply: PluggyReply;
+  try {
+    reply = await client.call('GET', `/items/${encodeURIComponent(itemId)}`);
+  } catch {
+    throw unavailable();
   }
-  if (!url) {
-    await removeItems(client, [item.id]);
-    await repo.deleteConnections([item.id]);
-    throw new HttpError(502, 'NO_AUTHORIZE_LINK', 'A Pluggy não mandou o link para autorizar. Tente de novo.');
+  if (reply.status >= 500) throw unavailable();
+  const item = reply.body as PluggyItem | null;
+  if (reply.status >= 300 || item?.id !== itemId || (item.clientUserId && item.clientUserId !== userId)) {
+    throw new HttpError(404, 'NOT_FOUND', 'Não achei esse banco na Pluggy. Tente de novo.');
   }
-  await repo.setAuthorizeExpiry(item.id, toDate(item.parameter?.expiresAt));
-  return { authorizeUrl: url };
+  await repo.addPending(itemId, toDate(item.parameter?.expiresAt));
+  const authorized = item.status === 'UPDATED' || item.status === 'UPDATING';
+  if (replaces && replaces !== itemId && authorized && (await repo.hasConnection(replaces))) {
+    await removeItems(client, [replaces]);
+    await repo.deleteConnections([replaces]);
+  }
 }
 
 function toDate(value: string | null | undefined): Date | null {

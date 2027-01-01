@@ -8,7 +8,6 @@ import { migrate } from 'drizzle-orm/pglite/migrator';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { clearAccountData } from '../accountData';
 import {
-  authorizeUrlOf,
   nextPagePath,
   PluggyClient,
   pluggyApiKey,
@@ -23,6 +22,7 @@ import {
   forgetPluggyKey,
   refreshPending,
   removeConnection,
+  registerConnection,
   startConnection,
   syncUser,
 } from '../banks/service';
@@ -103,18 +103,6 @@ describe('PluggyClient.allTransactions', () => {
   });
 });
 
-describe('authorizeUrlOf', () => {
-  it('finds the address Meu Pluggy puts in parameter.data, and only an https one', () => {
-    expect(
-      authorizeUrlOf({ id: 'i', status: 'WAITING_USER_INPUT', parameter: { type: 'oauth', data: 'https://meu.pluggy.ai/x' } }),
-    ).toBe('https://meu.pluggy.ai/x');
-    expect(authorizeUrlOf({ id: 'i', status: 'UPDATING', parameter: { data: 'iVBORw0KGgo=' } })).toBeNull();
-    expect(
-      authorizeUrlOf({ id: 'i', status: 'UPDATING', userAction: { attributes: { link: 'https://meu.pluggy.ai/a' } } }),
-    ).toBe('https://meu.pluggy.ai/a');
-  });
-});
-
 // ---------------------------------------------------------------------------
 // The Open Finance flows, against the database
 // ---------------------------------------------------------------------------
@@ -186,40 +174,71 @@ describe('the key', () => {
 });
 
 describe('bringing a bank', () => {
-  it('creates the Meu Pluggy item, waits for the link and keeps the bank as on its way', async () => {
+  it("asks for the token of Pluggy's window, coming back to this screen", async () => {
     const { id, banks } = await newPerson();
-    let reads = 0;
     const { fetchImpl, calls } = fakePluggy({
       'POST /auth': { body: { apiKey: 'chave' } },
-      'POST /items': { body: { id: ITEM, status: 'UPDATING', executionStatus: 'CREATED', parameter: null } },
-      [`GET /items/${ITEM}`]: () => {
-        reads += 1;
-        return {
-          body: {
-            id: ITEM,
-            status: 'WAITING_USER_INPUT',
-            parameter:
-              reads > 1
-                ? { type: 'oauth', data: 'https://meu.pluggy.ai/autorizar', expiresAt: '2026-10-20T13:38:45.085Z' }
-                : null,
-          },
-        };
-      },
+      'POST /connect_token': { body: { accessToken: 'token-da-janela' } },
     });
     await banks.saveKey('id', 'segredo');
-
-    const { authorizeUrl } = await startConnection(banks, id, fetchImpl, { pollMs: 1, pollTimes: 5 });
-    expect(authorizeUrl).toBe('https://meu.pluggy.ai/autorizar');
-    expect(calls.find((call) => call.method === 'POST' && call.path === '/items')?.body).toEqual({
-      connectorId: 200,
-      parameters: {},
-      oauthRedirectUri: 'https://capital.exemplo.com.br/bancos',
-      clientUserId: id,
+    expect(await startConnection(banks, id, fetchImpl)).toEqual({ connectToken: 'token-da-janela' });
+    expect(calls.find((call) => call.path === '/connect_token')?.body).toEqual({
+      options: { clientUserId: id, oauthRedirectUri: 'https://capital.exemplo.com.br/bancos' },
     });
-    const [connection] = await banks.listConnections();
-    expect(connection).toMatchObject({ itemId: ITEM, status: 'pending', accounts: [] });
-    const [pending] = await banks.pendingConnections();
-    expect(pending.authorizeExpiresAt?.toISOString()).toBe('2026-10-20T13:38:45.085Z');
+    // The free plan refuses items created by the API: never tried.
+    expect(calls.some((call) => call.path === '/items')).toBe(false);
+    expect(await banks.listConnections()).toEqual([]);
+  });
+
+  it('a refused token says so, in plain words', async () => {
+    const { id, banks } = await newPerson();
+    await banks.saveKey('id', 'segredo');
+    const { fetchImpl } = fakePluggy({
+      'POST /auth': { body: { apiKey: 'chave' } },
+      'POST /connect_token': { status: 403, body: { code: 403, message: 'no' } },
+    });
+    await expect(startConnection(banks, id, fetchImpl)).rejects.toMatchObject({ code: 'PLUGGY_REFUSED' });
+  });
+
+  it("keeps the item the window created, and refuses one that isn't the person's", async () => {
+    const { id, banks } = await newPerson();
+    await banks.saveKey('id', 'segredo');
+    const { fetchImpl } = fakePluggy({
+      'POST /auth': { body: { apiKey: 'chave' } },
+      [`GET /items/${ITEM}`]: {
+        body: { id: ITEM, status: 'WAITING_USER_INPUT', clientUserId: id, parameter: { expiresAt: '2026-10-20T13:38:45.085Z' } },
+      },
+      'GET /items/alheio': { body: { id: 'alheio', status: 'UPDATED', clientUserId: 'outra-pessoa' } },
+      'GET /items/sumiu': { status: 404, body: { message: 'not found' } },
+    });
+    await registerConnection(banks, id, ITEM, null, fetchImpl);
+    await registerConnection(banks, id, ITEM, null, fetchImpl);
+    expect(await banks.listConnections()).toMatchObject([{ itemId: ITEM, status: 'pending' }]);
+    expect((await banks.pendingConnections())[0].authorizeExpiresAt?.toISOString()).toBe('2026-10-20T13:38:45.085Z');
+    for (const wrong of ['alheio', 'sumiu']) {
+      await expect(registerConnection(banks, id, wrong, null, fetchImpl)).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    }
+  });
+
+  it('authorizing again: the old bank leaves only when the new one was authorized, even at the limit', async () => {
+    const { id, banks } = await newPerson();
+    await banks.saveKey('id', 'segredo');
+    for (let i = 0; i < 5; i++) await banks.addPending(`item-${i}`, null);
+    let status = 'WAITING_USER_INPUT';
+    const { fetchImpl, calls } = fakePluggy({
+      'POST /auth': { body: { apiKey: 'chave' } },
+      'POST /connect_token': { body: { accessToken: 't' } },
+      [`GET /items/${ITEM}`]: () => ({ body: { id: ITEM, status, clientUserId: id } }),
+      'DELETE /items/item-0': { body: {} },
+    });
+    expect(await startConnection(banks, id, fetchImpl, 'item-0')).toEqual({ connectToken: 't' });
+    await registerConnection(banks, id, ITEM, 'item-0', fetchImpl);
+    expect(await banks.hasConnection('item-0')).toBe(true);
+    status = 'UPDATED';
+    await registerConnection(banks, id, ITEM, 'item-0', fetchImpl);
+    expect(await banks.hasConnection('item-0')).toBe(false);
+    expect(await banks.hasConnection(ITEM)).toBe(true);
+    expect(calls.some((call) => call.method === 'DELETE' && call.path === '/items/item-0')).toBe(true);
   });
 
   it('refuses without an https address to come back to, and at the free limit', async () => {

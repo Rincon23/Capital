@@ -567,8 +567,8 @@ que funciona sem abrir o app (token assinado, igual ao "Realizado" dos lembretes
     2. criar a chave no dashboard da Pluggy (o app abre; o aviso de "teste de 15 dias" fica atrás
        do ⓘ, porque não vale para uso pessoal);
     3. colar o Client ID e o Client Secret, que a Pluggy confere antes de salvar;
-    4. **"Trazer um banco"**: o app manda a pessoa ao Meu Pluggy para escolher **um** banco e
-       autorizar, e a Pluggy a devolve para `/bancos`.
+    4. **"Trazer um banco"**: o app abre a janela da Pluggy (`/bancos/trazer`), onde a pessoa
+       escolhe **um** banco do Meu Pluggy e autoriza, e volta para `/bancos`.
   - **"Ver como fazer"** em cada passo abre, numa folha, um vídeo vertical sem som com as telas
     (`public/videos/open-finance/parte-N.mp4`, 720×1280, com legendas no próprio vídeo): o passo 1
     abre a parte 1, o 2 a parte 2, o 3 a parte 2 a partir de 0:49 (quando o Client Secret aparece)
@@ -1275,14 +1275,22 @@ titular, e os dados chegam uma vez por dia.
 **O que a F0 conferiu na API (2026-10-20, com BTG, Nubank e um cartão Amazon Mastercard; a Caixa
 não conectou nem no próprio Meu Pluggy):**
 
-- **A conexão se cria sem widget.** `POST /items` com `connectorId: 200`, `parameters: {}`,
-  `oauthRedirectUri` (HTTPS, nunca localhost) e `clientUserId`. Em menos de 1 s, o item fica
-  `WAITING_USER_INPUT` e o endereço de autorização chega em `parameter.data` (`type: "oauth"`).
-  **Esse endereço vale 4 minutos**: crie o item só quando a pessoa tocar e mande-a direto para lá.
-  A pessoa escolhe **um banco** em meu.pluggy.ai e volta pelo `oauthRedirectUri`, com
-  `?itemId=…` acrescentado. Em ~1,5 min o item fica `UPDATED`/`SUCCESS`. Às vezes a primeira
-  leitura falha do lado da Pluggy (`OUTDATED`, `UNEXPECTED_ERROR`); como não dá para pedir outra
-  leitura, a tela oferece "Tentar de novo", que tira a conexão e abre outra autorização. Não precisa do script do Pluggy Connect nem de mudança no CSP.
+- **No plano grátis, a conexão só se cria pela janela da Pluggy** (Pluggy Connect). `POST /items`
+  responde `400 CREATE_ITEMS_API_FREE_DISABLED`, então o Capital nem tenta (decisão do dono em
+  01/01/2027: todo cliente está no plano grátis). O servidor pede `POST /connect_token` com
+  `options.clientUserId` e `options.oauthRedirectUri` (HTTPS, nunca localhost), que devolve
+  `accessToken` (30 min), e a tela `/bancos/trazer` abre a janela com o pacote `pluggy-connect-sdk`
+  (o CDN da Pluggy não tem as versões novas), já no conector 200.
+  - Só essa página aceita a janela: `frame-src https://connect.pluggy.ai` e
+    `Cross-Origin-Opener-Policy: same-origin-allow-popups` (a página do banco abre num pop-up a
+    partir da janela) ficam em `next.config.ts` só para ela. Por isso entra-se e sai-se dela com
+    carga inteira (`window.location`), nunca com `router.push`.
+  - O banco é registrado por `POST /api/v1/banks/connections/arrived` assim que o item existe
+    (`onEvent`/`onSuccess`) e, nos celulares que voltam por `/bancos?itemId=…`, na chegada. O
+    servidor confere na Pluggy se o item é mesmo da pessoa.
+  - "Autorizar de novo" e "Tentar de novo" mandam o banco antigo junto (`replaces`), e ele só sai
+    quando o novo foi autorizado. Às vezes a primeira leitura falha do lado da Pluggy (`OUTDATED`,
+    `UNEXPECTED_ERROR`) e não dá para pedir outra: é para isso o "Tentar de novo".
 - O conector 200 é o `MeuPluggy` (`PERSONAL_BANK`, `oauth: true`, sem credenciais). Ele marca
   `isOpenFinance: false` por ser um repasse, mas os dados por baixo são Open Finance.
 - `POST /auth` devolve um `apiKey` (JWT) que vale **2 h**. `POST /connect_token` recusa
@@ -1531,7 +1539,8 @@ Os demais testes:
     convertidas e o "Aviso silencioso" chegando ao push;
   - a paginação por `next`, inclusive um `next` que aponta para fora da Pluggy;
   - a chave: conferida antes de salvar, cifrada, e só o fim do Secret volta;
-  - trazer um banco: o corpo do `POST /items`, a espera pelo link e o `pending`;
+  - trazer um banco: o pedido do token da janela, o item registrado (e o recusado, de outra pessoa) e a
+    troca do banco antigo só depois do novo;
   - os limites: sem https, as 5 conexões e sem chave;
   - a chegada das contas, com o nome sugerido, e o nome dado pela pessoa, que fica;
   - a autorização largada, apagada aqui e na Pluggy, e a conexão que caiu;
