@@ -4,6 +4,7 @@ import {
   currentMonthKey,
   formatBRL,
   formatDayMonth,
+  futureInstallmentTotal,
   nextBillToPay,
   openBills,
   recurringChecklist,
@@ -61,7 +62,7 @@ export function CardHomeCard() {
   const open = snapshot ? openBills(snapshot.bills) : [];
   const late = open.filter((bill) => bill.daysUntilDue !== null && bill.daysUntilDue < 0).length;
   const next = snapshot ? nextBillToPay(snapshot.bills) : null;
-  const ahead = snapshot ? Math.abs(snapshot.cash.report.installmentDebt) : 0;
+  const ahead = snapshot ? futureInstallmentTotal(snapshot.installments, snapshot.cards, snapshot.today) : 0;
 
   if (error && !snapshot) {
     return (

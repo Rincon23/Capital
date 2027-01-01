@@ -1235,7 +1235,7 @@ export const bankTransactions = pgTable(
 
 /**
  * The closed bills of a bank card (Pluggy's GET /bills, which only has closed ones), for "Ver tudo
- * do banco" only: the check and the Cartão never read them.
+ * do banco" and for the Cartão and the Reserva, where a closed bill is worth the bank's total.
  */
 export const bankBills = pgTable(
   'bank_bills',

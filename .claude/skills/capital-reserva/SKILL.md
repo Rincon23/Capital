@@ -74,7 +74,8 @@ meses).
 
 ## Regras que não podem quebrar
 
-- **Dívidas**: a do cartão é a soma das faturas **em aberto** (todos os cartões e competências,
+- **Dívidas**: a de um cartão ligado a um banco é o saldo do banco (2027-01-01, `cardDebts` em
+  `lib/budget/bankCards.ts`; as parcelas futuras já estão nele; "Dívida dos parcelados" é só dos cartões sem banco). Dos outros, a do cartão é a soma das faturas **em aberto** (todos os cartões e competências,
   inclusive "Não informado"); a dos parcelados é só o que cai **depois** da competência corrente —
   cada real contado uma vez. Fatura não paga continua pesando na reserva (é o objetivo).
 - **Plano da reserva**: a parcela vira um gasto **"Recompor a reserva"** como **Imprevisto**

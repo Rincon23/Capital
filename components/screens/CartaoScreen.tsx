@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import Link from 'next/link';
 import { TriangleAlert } from 'lucide-react';
 import {
@@ -8,6 +8,7 @@ import {
   billComposition,
   billDueDate,
   billKey,
+  billMonthNear,
   billLinesTotal,
   billStateLabel,
   cardBillMonth,
@@ -16,7 +17,6 @@ import {
   cardNameOf,
   computeProgressState,
   currentMonthKey,
-  daysBetween,
   formatBRL,
   formatDayMonth,
   formatMonthLabel,
@@ -34,7 +34,6 @@ import {
   plannedCharges,
   previousMonth,
   remainingInstallments,
-  shiftMonth,
   isUnassignedCard,
   UNASSIGNED_CARD_ID,
   UNASSIGNED_CARD_LABEL,
@@ -314,7 +313,13 @@ function BillTab({
   ];
   const visible = (lines ?? []).filter((line) => line.cardId === cardId);
   const bill = cardBillOf(snapshot.cards, snapshot.bills, cardId, month, today);
-  const total = lines ? billLinesTotal(visible) : bill.total;
+  // The bank's total, once it closed the bill; what was launched here, otherwise.
+  const byBank = bill.launchedTotal !== undefined;
+  const launched = lines ? billLinesTotal(visible) : (bill.launchedTotal ?? bill.total);
+  const total = byBank ? bill.total : launched;
+  // The bank sends no total before it closes: this number is only what was launched, not the debt.
+  const launchedOnly =
+    !byBank && !bill.paid && snapshot.bankCards.some((item) => item.cardId === cardId);
   const composition = billComposition(visible);
 
   const bank = useBankCard(card ?? null, month, bill.status, version);
@@ -424,9 +429,9 @@ function BillTab({
             {BILL_STATUS_LABELS[bill.status]}
           </span>
         </div>
-        {(stateLine || bill.postponedFrom) && (
+        {(stateLine || bill.postponedFrom || byBank || launchedOnly) && (
           <p className="text-muted -mt-2 text-xs">
-            {[stateLine, bill.postponedFrom && `o dia ${formatDayMonth(bill.postponedFrom)} caiu num fim de semana`]
+            {[byBank && 'total do banco', launchedOnly && 'só o que você lançou', stateLine, bill.postponedFrom && `o dia ${formatDayMonth(bill.postponedFrom)} caiu num fim de semana`]
               .filter(Boolean)
               .join(' · ')}
           </p>
@@ -451,7 +456,8 @@ function BillTab({
       {card && bank.check && lines && (
         <BankBillBlock
           check={bank.check}
-          total={total}
+          total={launched}
+          used={byBank}
           cardId={card.id}
           now={bank.now}
           onLaunch={bank.launch}
@@ -613,16 +619,6 @@ function BillTab({
   );
 }
 
-/** Of the bills of `card` around a bank's due date, the one due closest to it. */
-function billMonthNear(card: CreditCard, bankDueDate: string): Month {
-  const around = [-1, 0, 1].map((step) => shiftMonth(bankDueDate.slice(0, 7), step));
-  return around.sort(
-    (a, b) =>
-      Math.abs(daysBetween(billDueDate(card, a), bankDueDate)) -
-      Math.abs(daysBetween(billDueDate(card, b), bankDueDate)),
-  )[0];
-}
-
 /**
  * What the bank says about the card on the screen (the Bancos module, for the accounts that have
  * it): the limit used, and this bill next to the bank's. Everything stays null without the module,
@@ -684,21 +680,25 @@ function useBankCard(card: CreditCard | null, month: Month, status: BillStatus, 
 }
 
 /**
- * This bill next to the bank's. A closed bill: the bank's total beside this one, what the bank has
- * that is not here ("Lançar") and what is here but on another bill of the bank ("Mover"). The open
+ * This bill next to the bank's. A closed bill: the bank's total, which is the one that counts, beside
+ * what was launched (`total`), what the bank has that is not here ("Lançar") and what is here but on another bill of the bank ("Mover"). The open
  * one: only how many of the bank's purchases so far are here (the bank sends no total before it
  * closes). Nothing changes by itself.
  */
 function BankBillBlock({
   check,
   total,
+  used,
   cardId,
   now,
   onLaunch,
   onMove,
 }: {
   check: BankBillCheck;
+  /** What was launched here adds up to. */
   total: number;
+  /** The bill above already shows the bank's total. */
+  used: boolean;
   cardId: string;
   now: number;
   onLaunch: (missing: BillMissing) => void;
@@ -710,7 +710,8 @@ function BankBillBlock({
 
   if (check.kind === 'open') {
     if (check.count === 0) return null;
-    const left = check.count - check.matched;
+    // Launched on the bill next to this one is launched all the same.
+    const left = check.missing.length;
     return (
       <section
         className="border-border mx-4 flex flex-col gap-1.5 rounded-xl border px-4 py-3 text-sm"
@@ -721,7 +722,7 @@ function BankBillBlock({
           {check.count === 1 ? '1 compra desta fatura' : `${check.count} compras desta fatura`}
           {left === 0
             ? ', todas aqui.'
-            : `, ${check.matched} aqui. ${left === 1 ? 'Falta 1.' : `Faltam ${left}.`}`}
+            : `, ${check.count - left} aqui. ${left === 1 ? 'Falta 1.' : `Faltam ${left}.`}`}
         </p>
         {left > 0 && (
           <Link href={review} className="text-primary min-h-[40px] self-start py-2 font-semibold">
@@ -734,7 +735,8 @@ function BankBillBlock({
   }
 
   const diff = check.bankTotal === null ? null : Math.round((check.bankTotal - total) * 100) / 100;
-  const clean = diff === 0 && check.missing.length === 0 && check.elsewhere.length === 0;
+  const clean =
+    diff === 0 && check.missing.length === 0 && check.elsewhere.length === 0 && check.onOther.count === 0;
   return (
     <section
       className="border-border mx-4 flex flex-col gap-2 rounded-xl border px-4 py-3 text-sm"
@@ -749,7 +751,7 @@ function BankBillBlock({
         </span>
       </div>
       <div className="flex items-baseline justify-between gap-3">
-        <span className="text-muted">Aqui</span>
+        <span className="text-muted">Lançado aqui</span>
         <span className="text-foreground font-semibold tabular-nums">{formatBRL(total)}</span>
       </div>
       {clean ? (
@@ -757,13 +759,22 @@ function BankBillBlock({
       ) : (
         diff !== null &&
         diff !== 0 && (
-          <p className={diff > 0 ? 'text-warning' : 'text-muted'}>
+          <p className="text-muted">
             {diff > 0 ? `O banco tem ${formatBRL(diff)} a mais.` : `Aqui tem ${formatBRL(-diff)} a mais.`}
+            {used && ' A fatura e a dívida já usam o valor do banco.'}
             {check.missing.length === 0 &&
               check.elsewhere.length === 0 &&
-              ' Pode ser juros, estorno ou saldo da fatura anterior.'}
+              check.onOther.count === 0 &&
+              ' Pode ser juros, um estorno ou algo que o banco não detalhou.'}
           </p>
         )
+      )}
+
+      {check.onOther.count > 0 && (
+        <p className="text-muted">
+          {check.onOther.count === 1 ? '1 compra desta fatura está' : `${check.onOther.count} compras desta fatura estão`}{' '}
+          aqui em outra fatura ({formatBRL(check.onOther.amount)}).
+        </p>
       )}
 
       {check.missing.length > 0 && (
@@ -905,7 +916,8 @@ function BillPayButton({ bill, onChanged }: { bill: CardBill; onChanged: () => P
 
 /**
  * How much of the limit is still free, when the person chose to track one, and what the bank says
- * is used ("No banco: R$ X usados de R$ Y"). Without a limit typed here, the bank's makes the bar.
+ * is used. A card tied to a bank uses the bank's number alone (the same as the Reserva's debt);
+ * only when the bank sent none is the bar what was launched.
  */
 function LimitBar({
   card,
@@ -918,6 +930,20 @@ function LimitBar({
   debt: BankCardDebt | null;
   now: number;
 }) {
+  const byBank = snapshot.bankCards.find((item) => item.cardId === card.id);
+  const limitOfBank = byBank?.limit ?? card.limit ?? null;
+  if (byBank) {
+    const read = byBank.updatedAt ? `pelo banco, ${formatAgo(byBank.updatedAt, now)}` : 'pelo banco';
+    if (limitOfBank === null) {
+      return (
+        <p className="text-muted text-xs">
+          {formatBRL(byBank.debt)} em uso no cartão, {read}.
+        </p>
+      );
+    }
+    const use = cardLimitUse(limitOfBank, byBank.debt, 0);
+    return <LimitUse use={use} note={`${formatBRL(use.used)} em uso com as parcelas a vencer, ${read}.`} />;
+  }
   const bankUsed = debt?.amount ?? null;
   const bankLimit = debt?.creditLimit ?? null;
   const when = debt?.updatedAt ? `, ${formatAgo(debt.updatedAt, now)}` : '';
@@ -942,6 +968,30 @@ function LimitBar({
       : cardLimitUse(bankLimit ?? 0, bankUsed ?? 0, 0);
 
   return (
+    <LimitUse
+      use={use}
+      note={card.limit !== undefined ? 'já sem as faturas e parcelas a vencer' : 'pelo que o banco diz'}
+    >
+      {bankUsed !== null && (
+        <p className="text-muted text-xs">
+          No banco: {formatBRL(bankUsed)} usados{bankLimit !== null ? ` de ${formatBRL(bankLimit)}` : ''}
+          {when}.
+        </p>
+      )}
+    </LimitUse>
+  );
+}
+
+function LimitUse({
+  use,
+  note,
+  children,
+}: {
+  use: ReturnType<typeof cardLimitUse>;
+  note: string;
+  children?: ReactNode;
+}) {
+  return (
     <div className="flex flex-col gap-1.5" data-tour="cartao-limite">
       <p className={`text-sm font-medium ${use.over ? 'text-danger' : 'text-foreground'}`}>
         {use.over
@@ -949,15 +999,8 @@ function LimitBar({
           : `${formatBRL(use.available)} de ${formatBRL(use.limit)} disponíveis`}
       </p>
       <ProgressBar usedPct={use.usedPct} state={use.over ? 'danger' : computeProgressState(use.usedPct)} />
-      <p className="text-muted text-xs">
-        {card.limit !== undefined ? 'já sem as faturas e parcelas a vencer' : 'pelo que o banco diz'}
-      </p>
-      {bankUsed !== null && (
-        <p className="text-muted text-xs">
-          No banco: {formatBRL(bankUsed)} usados{bankLimit !== null ? ` de ${formatBRL(bankLimit)}` : ''}
-          {when}.
-        </p>
-      )}
+      <p className="text-muted text-xs">{note}</p>
+      {children}
     </div>
   );
 }

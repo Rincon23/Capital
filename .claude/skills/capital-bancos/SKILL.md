@@ -47,8 +47,8 @@ valor da cota e data sempre aparecem, com "Não veio" quando faltam).
 ## Regras que não podem quebrar
 
 - **Serve só para conferir** o que foi lançado. **Nenhum saldo, fatura, valor em aberto ou limite
-  do banco** aparece — exceto os saldos das contas marcadas para a Reserva e o "No banco R$ X" ao
-  lado da fatura de hoje no Cartão, e a tela à parte **"Ver tudo do banco"** (só leitura, nenhum botão
+  do banco** aparece — exceto os saldos das contas marcadas para a Reserva, a fatura, a
+  dívida e o limite dos cartões ligados no Cartão e na Reserva (2027-01-01), e a tela à parte **"Ver tudo do banco"** (só leitura, nenhum botão
   de lançar). Há teste garantindo que a resposta não leva esses valores.
 - **Nada entra em Lançamentos nem paga fatura sem um toque** da pessoa (um por item, sem "Lançar
   todos"). Nenhuma fatura sai sozinha.

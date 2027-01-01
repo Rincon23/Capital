@@ -7,6 +7,7 @@ export * from './calculations';
 export * from './installments';
 export * from './cards';
 export * from './bill';
+export * from './bankCards';
 export * from './investments';
 export * from './cash';
 export * from './reserve';

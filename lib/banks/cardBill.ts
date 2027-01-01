@@ -66,6 +66,8 @@ export interface BankBillCheck {
   matched: number;
   missing: BillMissing[];
   elsewhere: BillElsewhere[];
+  /** The bank's purchases on this bill that are here, but on another bill of the card. */
+  onOther: { count: number; amount: number };
   /** When the bank last sent its data (the oldest of the bank cards tied to this card). */
   updatedAt: string | null;
 }
@@ -140,6 +142,28 @@ export function bankInstallmentLabel(tx: Pick<BillBankTransaction, 'installmentN
 }
 
 /**
+ * Some banks (Amazon) never say which bill a purchase is on. Once the bill is closed, its days say
+ * it: a purchase belongs to the first bill that closed on its day or after. Only between two bills
+ * known, only for a bill the bank itself put nothing on, and never for an instalment past the first
+ * (its day is the purchase's, not the charge's).
+ */
+export function fillBillIds(
+  transactions: BillBankTransaction[],
+  bills: { billId: string; closingDate: string | null }[],
+): BillBankTransaction[] {
+  const named = new Set(transactions.map((tx) => tx.billId));
+  const closed = bills
+    .filter((bill): bill is { billId: string; closingDate: string } => bill.closingDate !== null)
+    .sort((a, b) => a.closingDate.localeCompare(b.closingDate));
+  return transactions.map((tx) => {
+    if (tx.billId !== null || (tx.installmentNumber ?? 1) > 1) return tx;
+    const index = closed.findIndex((bill) => dayOfBank(tx) <= bill.closingDate);
+    if (index < 1 || named.has(closed[index].billId)) return tx;
+    return { ...tx, billId: closed[index].billId };
+  });
+}
+
+/**
  * The comparison of one bill: `inBill` are the bank's lines on it (of the closed bill, or the open
  * bill's purchases so far); `around` are the card's other lines of the bank, where a Capital line
  * left over may be on another bill of the bank ("Mover para a de 30/12").
@@ -149,6 +173,7 @@ export function compareBill({
   inBill,
   around,
   lines,
+  otherLines = [],
   bankTotal,
   bankDueDate,
   dueDateOfBill,
@@ -158,13 +183,18 @@ export function compareBill({
   inBill: BillBankTransaction[];
   around: BillBankTransaction[];
   lines: BillCapitalLine[];
+  /** The lines of the card's bills next to this one, here. */
+  otherLines?: BillCapitalLine[];
   bankTotal: number | null;
   bankDueDate: string | null;
   /** The bank's due date of each of its bills, by `billId`. */
   dueDateOfBill: Map<string, string>;
   updatedAt: string | null;
 }): BankBillCheck {
-  const { pairs, missing, extra } = matchBill(inBill, lines);
+  const { pairs, missing: notHere, extra } = matchBill(inBill, lines);
+  // Launched, but on the bill before or after: offering "Lançar" would count it twice.
+  const { pairs: onOther, missing } = matchBill(notHere, otherLines);
+  const otherIds = new Set(onOther.map(([txId]) => txId));
   const others = around.filter((tx) => tx.billId !== null && !inBill.some((own) => own.id === tx.id));
   const elsewhere: BillElsewhere[] = [];
   // Only a purchase in 1× can move to another bill: an instalment's bill comes from its purchase.
@@ -190,6 +220,10 @@ export function compareBill({
       installment: bankInstallmentLabel(tx),
     })),
     elsewhere,
+    onOther: {
+      count: onOther.length,
+      amount: round2(notHere.filter((tx) => otherIds.has(tx.id)).reduce((total, tx) => total + tx.amount, 0)),
+    },
     updatedAt,
   };
 }

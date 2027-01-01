@@ -34,6 +34,7 @@ import { counterpartName, IGNORE_LABELS, ignoreReason, namesByDocument, shortNam
 import {
   commonDay,
   compareBill,
+  fillBillIds,
   type BankBillCheck,
   type BillBankTransaction,
   type BillCapitalLine,
@@ -853,6 +854,7 @@ export class PostgresBanksRepository {
     cardId: string,
     bill: { dueDate: string; from: string; to: string },
     lines: BillCapitalLine[],
+    otherLines: BillCapitalLine[] = [],
   ): Promise<BankBillCheck | null> {
     const accounts = await this.db
       .select({ accountId: bankAccounts.accountId, balanceAt: bankAccounts.balanceAt })
@@ -864,7 +866,13 @@ export class PostgresBanksRepository {
     const updatedAt = stamps.some((stamp) => stamp === null) ? null : (stamps as string[]).sort()[0] ?? null;
 
     const bills = await this.db
-      .select({ billId: bankBills.billId, dueDate: bankBills.dueDate, total: bankBills.totalAmount })
+      .select({
+        billId: bankBills.billId,
+        accountId: bankBills.accountId,
+        dueDate: bankBills.dueDate,
+        total: bankBills.totalAmount,
+        details: bankBills.details,
+      })
       .from(bankBills)
       .where(and(eq(bankBills.userId, this.userId), inArray(bankBills.accountId, accountIds)));
     const dueDateOfBill = new Map(bills.map((item) => [item.billId, item.dueDate]));
@@ -873,6 +881,7 @@ export class PostgresBanksRepository {
     const rows = await this.db
       .select({
         id: bankTransactions.transactionId,
+        accountId: bankTransactions.accountId,
         date: bankTransactions.date,
         amount: bankTransactions.amount,
         description: bankTransactions.description,
@@ -899,7 +908,7 @@ export class PostgresBanksRepository {
         .where(and(eq(bankLinks.userId, this.userId), inArray(bankLinks.transactionId, rows.map((row) => row.id))));
       for (const link of links) tied.set(link.transactionId, [...(tied.get(link.transactionId) ?? []), link.entryId]);
     }
-    const all: BillBankTransaction[] = rows.map((row) => ({
+    const linesOfAccount = (accountId: string): BillBankTransaction[] => rows.filter((row) => row.accountId === accountId).map((row) => ({
       id: row.id,
       date: row.date,
       amount: row.amount,
@@ -910,11 +919,20 @@ export class PostgresBanksRepository {
       purchaseDate: row.purchaseDate,
       entryIds: [...(row.entryId ? [row.entryId] : []), ...(tied.get(row.id) ?? [])],
     }));
+    const all = accountIds.flatMap((accountId) =>
+      fillBillIds(
+        linesOfAccount(accountId),
+        bills
+          .filter((item) => item.accountId === accountId)
+          .map((item) => ({ billId: item.billId, closingDate: item.details.closingDate ?? null })),
+      ),
+    );
 
     if (near.length > 0) {
       const ids = new Set(near.map((item) => item.billId));
       return compareBill({
         kind: 'closed',
+        otherLines,
         inBill: all.filter((tx) => tx.billId !== null && ids.has(tx.billId)),
         around: all,
         lines,
@@ -935,6 +953,7 @@ export class PostgresBanksRepository {
     );
     return compareBill({
       kind: 'open',
+      otherLines,
       inBill: inOpen,
       around: all,
       lines,

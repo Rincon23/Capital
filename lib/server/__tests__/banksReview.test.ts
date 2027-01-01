@@ -1471,6 +1471,43 @@ describe('a fatura do Cartão ao lado da do banco (cardBillCheck)', () => {
     expect(check).toMatchObject({ kind: 'open', bankTotal: null, count: 2, matched: 1 });
   });
 
+  it('o banco que não diz a fatura da compra: vale a data, e a que está aqui em outra fatura não é "falta"', async () => {
+    const { banks, spent, billOf, linesOf } = await setup();
+    // Pela data é de novembro (04/10 a 03/11); aqui foi posta na de outubro.
+    await spent('posto', 20, '2026-10-05');
+    await banks.upsertTransactions([
+      tx({ transactionId: 'b-posto', accountId: 'cartao', amount: 20, date: '2026-10-05' }),
+      tx({ transactionId: 'b-pao', accountId: 'cartao', amount: 10, date: '2026-10-20', description: 'PAO' }),
+    ]);
+    const posto = (await linesOf('2026-11')).filter((line) => line.id === 'posto');
+    const november = await banks.cardBillCheck('nubank', billOf('2026-11'), [], posto);
+    expect(november).toMatchObject({
+      kind: 'closed',
+      count: 2,
+      missing: [{ id: 'b-pao' }],
+      onOther: { count: 1, amount: 20 },
+    });
+    const october = await banks.cardBillCheck('nubank', billOf('2026-10'), posto, []);
+    expect(october).toMatchObject({ elsewhere: [{ lineId: 'posto', bankDueDate: '2026-11-10' }] });
+  });
+
+  it('a fatura e a dívida da Reserva usam o banco, só para quem tem o módulo', async () => {
+    const { banks, wallet, spent, id } = await setup();
+    await spent('mercado', 100, '2026-09-20');
+    await banks.replaceAccounts('item', [
+      { accountId: 'cartao', kind: 'card', name: 'Gold', balance: 480, currency: 'BRL', balanceAt: new Date() },
+    ]);
+    const before = await wallet.getSnapshot();
+    expect(before.bankCards).toEqual([]);
+    expect(before.bills.find((bill) => bill.month === '2026-10')?.total).toBe(100);
+
+    await db.insert(schema.vipUsers).values({ userId: id });
+    const after = await wallet.getSnapshot();
+    expect(after.bankCards).toMatchObject([{ cardId: 'nubank', debt: 480 }]);
+    expect(after.bills.find((bill) => bill.month === '2026-10')).toMatchObject({ total: 150, launchedTotal: 100 });
+    expect(after.cash.report.totalDebt).toBe(-480);
+  });
+
   it('sem cartão do banco ligado, não há o que comparar', async () => {
     const { banks, billOf } = await setup();
     await banks.linkCard('cartao', null);

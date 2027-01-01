@@ -1,3 +1,4 @@
+import type { BankCardDebtNow } from '../budget/bankCards';
 import type { BillLine } from '../budget/bill';
 import type { CardBill } from '../budget/cards';
 import type { AdvanceInput } from '../budget/installments';
@@ -36,6 +37,8 @@ export interface WalletSnapshot {
   cards: CreditCard[];
   /** Every bill worth showing, already computed (see `cardBills`). */
   bills: CardBill[];
+  /** What is owed on each card tied to a bank, by the bank. Empty without the Bancos module. */
+  bankCards: BankCardDebtNow[];
   /** The competences this user already closed: nothing can be written into them. */
   closedMonths: Month[];
   cardSettings: CardSettings;

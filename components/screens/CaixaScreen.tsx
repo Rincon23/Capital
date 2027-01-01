@@ -181,10 +181,17 @@ function Caixa({ initialTab }: { initialTab?: ReserveTab }) {
   // The debt is every bill still waiting for "Fatura paga" — which can be more than one
   // competence, and includes the "Não informado" one, since no bill leaves on its own.
   const open = isModuleOn(settings, 'card') ? openBills(snapshot.bills) : null;
+  // A card tied to a bank owes what the bank says, not the sum of its bills here.
+  const byBank = snapshot.cards.filter((card) => snapshot.bankCards.some((item) => item.cardId === card.id));
+  const openHere = open?.filter((bill) => !byBank.some((card) => card.id === bill.cardId)) ?? [];
   const cardDebtHint = open
-    ? open.length === 0
-      ? 'Todas as faturas pagas'
-      : `Faturas em aberto: ${open.map((bill) => `${bill.cardName} (${formatMonthShort(bill.month)})`).join(', ')}`
+    ? [
+        byBank.length > 0 && 'O que o banco diz, já com as parcelas a vencer',
+        openHere.length > 0 &&
+          `Faturas em aberto: ${openHere.map((bill) => `${bill.cardName} (${formatMonthShort(bill.month)})`).join(', ')}`,
+      ]
+        .filter(Boolean)
+        .join('. ') || 'Todas as faturas pagas'
     : `Fatura de ${formatMonthLabel(report.cardMonth)}`;
 
   return (
@@ -269,10 +276,26 @@ function Caixa({ initialTab }: { initialTab?: ReserveTab }) {
                   hint={cardDebtHint}
                   tone={report.cardDebt < 0 ? 'danger' : undefined}
                 />
+                {byBank.length > 0 && (
+                  <ul className="border-border flex flex-col gap-1.5 border-l-2 pl-3 text-sm">
+                    {byBank.map((card) => (
+                      <li key={card.id} className="text-muted flex justify-between gap-2">
+                        <span className="min-w-0 truncate">{card.name}</span>
+                        <span className="shrink-0 tabular-nums">
+                          {formatBRL(snapshot.bankCards.find((item) => item.cardId === card.id)?.debt ?? 0)}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
                 <Row
                   label="Dívida dos parcelados"
                   value={report.installmentDebt}
-                  hint="Parcelas que ainda vão ser cobradas"
+                  hint={
+                    byBank.length > 0
+                      ? 'Só dos cartões sem banco ligado'
+                      : 'Parcelas que ainda vão ser cobradas'
+                  }
                   tone={report.installmentDebt < 0 ? 'danger' : undefined}
                 />
                 <Row

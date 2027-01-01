@@ -63,8 +63,8 @@ dia do vencimento, aviso). Os antigos `/carteira/cartoes` e `/carteira/parcelado
 - Avisos: antecedência por cartão (no dia, 1, 2, 3, 5 ou 7 dias), no vencimento e, até marcar como
   paga, uma vez por dia por até uma semana. Horário e "insistir" na engrenagem.
 - Com o módulo Bancos (só para quem tem acesso): linha "N compras do banco não estão aqui ·
-  Conferir", ⚠ "Sem conferir com o banco" em cartão sem ligação, e "No banco R$ X" **ao lado** do
-  total da fatura de hoje, nunca no lugar (`cardDebts`). A conferência é do chat `capital-bancos`.
+  Conferir", ⚠ "Sem conferir com o banco" em cartão sem ligação. **Com banco ligado vale o número do banco** (`lib/budget/bankCards.ts`): total da fatura
+  fechada, dívida e barra do limite. A conferência é do chat `capital-bancos`.
 
 ## Decisões do dono
 
@@ -72,8 +72,13 @@ dia do vencimento, aviso). Os antigos `/carteira/cartoes` e `/carteira/parcelado
   (ele pediu e depois desfez a "Não informado" sair no dia 1º).
 - "À vista" recomendado e pré-escolhido, "em parcelas" tem que funcionar de verdade.
 - Ao desenhar telas do cartão, inspire-se no app de fatura de um banco.
-- 2026-11-10: dívida vinda do banco — escolheu **"Mostrar ao lado"**; ainda falta comparar com o app
-  de um banco real. Usar o saldo do banco **no lugar** da soma está pendente de decisão dele.
+- 2026-11-10: dívida vinda do banco — escolheu "Mostrar ao lado" (trocado em 2027-01-01).
+- 2027-01-01: **a fatura e a dívida usam o banco, no lugar da soma** ("às vezes esquecemos de colocar
+  e tá tudo bem", mas a dívida tem que ser a de verdade). Fechada = total do banco; aberta = soma do
+  lançado (o banco não manda); dívida e limite = saldo do banco, que já inclui as parcelas futuras
+  (conferido com Nubank, BTG e Amazon). **Nunca some lançamentos na dívida de um cartão ligado**
+  ("nunca bate"), nem com saldo antigo. Fatura que a pessoa marcou como paga fica paga e sai da dívida.
+  Limite em vigor = usado + disponível do banco (ele ajusta o limite no app do Nubank).
 - 2026-12-06 (fase 2, "Aceito todas"):
   - **A fatura leva o nome do mês em que vence** (status: Aberta, Fechada, Atrasada, Paga, Próxima — um
     selo em cada fatura). Só a fatura aberta e as próximas mudam; **as que já passaram ficam como

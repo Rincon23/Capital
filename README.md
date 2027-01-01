@@ -303,7 +303,7 @@ botão fecha); renda e gasto abrem o formulário ali mesmo na Início. Nada diss
     - **Emergência** — no topo, o número da tela: "R$ 8.000 de R$ 12.000" (a reserva já
     sem as dívidas, contra a meta), com barra e "Faltam R$ 4.000" ou "Reserva completa ✓"; o total
     guardado, as dívidas e a meta ficam em "Ver detalhes", e o texto do plano
-    vira uma linha com ⓘ. A dívida do cartão é a soma das faturas **em aberto** (de
+    vira uma linha com ⓘ. A dívida de um cartão ligado a um banco é o saldo do banco; a dos outros é a soma das faturas **em aberto** (de
     todos os cartões e competências, inclusive a "Não informado"); a dos parcelados é só o que cai
     **depois** da competência corrente, então cada real é contado uma vez.
     **O plano da reserva** (`lib/budget/reserve.ts`) mora nesta tela, que é onde aparece o quanto
@@ -473,8 +473,25 @@ constante `UNASSIGNED_CARD_ID` em `card_bill_payments.card_id`.
 disponíveis" e uma barra, com `disponível = limite − faturas do cartão ainda não pagas − o que já
 está nas faturas seguintes` (as parcelas e as compras trocadas para elas). Em branco, **nada**
 aparece —
-a não ser com Bancos: debaixo da barra vem "No banco: R$ X usados de R$ Y" (o limite usado e o
-limite do cartão do banco, com "há…"), e sem limite digitado a barra é a do banco.
+a não ser com Bancos.
+
+**Com um banco ligado, vale o número do banco** (decisão do dono em 01/01/2027: esquecer de lançar
+uma compra é normal, mas a fatura e a dívida têm que ser as de verdade). Regras puras em
+`lib/budget/bankCards.ts`, leitura em `lib/server/banks/cardFigures.ts`, aplicadas em
+`getSnapshot`, então Cartão, Início, avisos e Reserva mostram o mesmo:
+- **Fatura que o banco já fechou:** o total é o do banco ("total do banco" embaixo), e o que foi
+  lançado aparece no bloco da comparação. Uma fechada sem nada lançado só entra se ainda vai vencer.
+  Com dois cartões do banco no mesmo cartão, espera os dois fecharem.
+- **Fatura aberta:** o banco não manda o total, então a tela mostra a soma com "só o que você lançou".
+  Esse número nunca entra na dívida.
+- **Dívida do cartão:** só o saldo do banco, que já inclui a fatura a pagar, a aberta e as parcelas
+  que vêm; **nenhum lançamento é somado a ele**. A Reserva mostra um cartão por linha, e "Dívida dos
+  parcelados" fica só com os cartões sem banco. Saldo antigo continua valendo, com "há X dias".
+- **O que a pessoa marca como pago está pago:** a fatura marcada sai da dívida mesmo antes de o banco
+  receber o pagamento, até uma semana depois do vencimento (aí o saldo já sabe).
+- **Limite:** usado + disponível do banco, o que vale de verdade (a pessoa pode ter baixado o limite
+  no app do banco), no lugar do limite digitado aqui.
+- Cartão sem banco ligado, "Não informado" ou conta sem acesso ao módulo: a soma do que foi lançado.
 
 **Mês fechado trava a compra inteira.** Uma compra parcelada com qualquer parcela em mês fechado
 não pode ser criada, editada nem excluída: o app recusa a operação inteira, diz quais meses estão
@@ -726,25 +743,29 @@ que funciona sem abrir o app (token assinado, igual ao "Realizado" dos lembretes
       as faturas **fechadas** (`bank_bills`, com total e vencimento) e marca com `billId` as
       compras de cada uma; da fatura aberta, só as compras, nunca um total. Então:
       - **fechada** (há uma fatura do banco que vence a até 7 dias da nossa): "Fatura do banco
-        (vence 30/11) R$ X · Aqui R$ Y", "✓ Confere com o banco" quando bate, ou a diferença
-        ("Pode ser juros, estorno ou saldo da fatura anterior" quando não falta nada); a lista
+        (vence 30/11) R$ X · Lançado aqui R$ Y", "✓ Confere com o banco" quando bate, ou a
+        diferença ("Pode ser juros, um estorno ou algo que o banco não detalhou" quando não falta
+        nada); quantas compras dela estão aqui em outra fatura; a lista
         **"Faltam aqui"** (compras do banco nessa fatura que não estão na nossa), cada uma com
         **Lançar** (o formulário do gasto já preenchido, que lança e liga à transação, como na
         conferência; uma parcela vai para **Conferir**, onde vira a compra inteira); e **"No
         banco, em outra fatura"** (uma compra em 1× nossa que o banco pôs noutra fatura), com
         **"Mover para a de 30/12"**, que grava o `bill_month`;
+      - o banco que não diz a fatura de cada compra (a Amazon) tem a fatura deduzida pela data da
+        compra e o fechamento (`fillBillIds`), nunca para parcelas depois da 1ª;
       - **aberta**: só contagens, "No banco, até agora: 5 compras desta fatura, 4 aqui. Falta 1."
         com **Conferir**; só a 1ª parcela de um parcelado conta (as outras são das faturas que
         vêm);
       - o par é feito primeiro pelo que a pessoa ligou na conferência (`entry_id` e `bank_links`),
         depois pela mesma parcela da mesma compra, depois pelo mesmo valor até 3 dias;
-      - **nada muda sozinho**: só Lançar e Mover, tocados pela pessoa.
+      - **nenhum lançamento muda sozinho**: só Lançar e Mover, tocados pela pessoa. O total da
+        fatura fechada e a dívida é que seguem o banco (veja "O módulo Cartão").
       **Um cartão que nenhum banco confere avisa**: um ⚠ ao lado do total da fatura e a linha
       "Sem conferir com o banco. Pode faltar algum gasto. · Conectar" (vai para Bancos). Quem diz
       quais cartões estão ligados é `cardDebts` (`GET /api/v1/banks/cards/debts`), que manda, por
       cartão do Capital, o limite usado (`balance`, somado quando dois cartões do banco estão
       ligados ao mesmo), o limite, e os dias do vencimento e do fechamento que as faturas do banco
-      mostram — para a barra do limite ("No banco: R$ X usados de R$ Y") e o "Usar" do formulário
+      mostram — para saber se há ligação e para o "Usar" do formulário
       do cartão. Só aparece para quem tem o módulo: uma conta sem acesso continua sem saber que
       ele existe;
     - **quem mandou ou recebeu o Pix**: a linha diz "Pix de Daniel Ferrari" ou "Pix para Ana

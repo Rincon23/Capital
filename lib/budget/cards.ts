@@ -163,6 +163,8 @@ export interface CardBillTotal {
   /** A registered card's id, or `UNASSIGNED_CARD_ID`. */
   cardId: string;
   total: number;
+  /** The bank's total, once it closed the bill: it is the one that counts (`withBankTotals`). */
+  bankTotal?: number;
 }
 
 /**
@@ -187,6 +189,8 @@ export interface CardBill {
   cardName: string;
   month: Month;
   total: number;
+  /** Only when `total` is the bank's: what was launched here adds up to. */
+  launchedTotal?: number;
   paid: boolean;
   /** ISO instant of "Fatura paga". */
   paidAt: string | null;
@@ -209,6 +213,16 @@ export function isUnassignedCard(cardId: string): boolean {
 
 export function billKey(bill: Pick<CardBill, 'cardId' | 'month'>): string {
   return `${bill.cardId}:${bill.month}`;
+}
+
+/** Of the bills of `card` around a bank's due date, the one due closest to it. */
+export function billMonthNear(card: CreditCard, bankDueDate: string): Month {
+  const around = [-1, 0, 1].map((step) => shiftMonth(bankDueDate.slice(0, 7), step));
+  return around.sort(
+    (a, b) =>
+      Math.abs(daysBetween(billDueDate(card, a), bankDueDate)) -
+      Math.abs(daysBetween(billDueDate(card, b), bankDueDate)),
+  )[0];
 }
 
 /** The name to show for a bill's card: the registered one, or "Não informado". */
@@ -247,7 +261,7 @@ export function cardBills(
   const bills: CardBill[] = [];
 
   for (const row of totals) {
-    const total = round2(row.total);
+    const total = round2(row.bankTotal ?? row.total);
     if (total <= 0) continue;
     const card = byId.get(row.cardId);
     if (!card) {
@@ -265,6 +279,7 @@ export function cardBills(
       cardId: card.id,
       cardName: card.name,
       total,
+      ...(row.bankTotal === undefined ? {} : { launchedTotal: round2(row.total) }),
       paidAt: when,
       dueDate,
       postponedFrom: dueDate === nominal ? null : nominal,
