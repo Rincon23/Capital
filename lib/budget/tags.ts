@@ -1,6 +1,7 @@
 import { quickCategoryKey } from './categories';
 import { DEFAULT_TOPIC_COLORS } from './colors';
 import { createId } from './id';
+import { expenseListDate } from './installments';
 import type { BudgetSettings, Expense, Income, QuickCategoryKey, Tag, TagKind, TopicConfig } from './types';
 
 /**
@@ -183,6 +184,37 @@ export interface EntryFilter {
   search: string;
   /** The account's tags, to search by name. */
   tags?: readonly Tag[];
+  /** The days it was made in, by the date the list shows. */
+  dates?: DateRange;
+}
+
+/** From a day to another, both included (YYYY-MM-DD); an empty side is open. */
+export interface DateRange {
+  from: string;
+  to: string;
+}
+
+export const NO_DATES: DateRange = { from: '', to: '' };
+
+/** The range as it is meant: typed the wrong way round, it is turned. */
+function orderedDates({ from, to }: DateRange): DateRange {
+  return from && to && from > to ? { from: to, to: from } : { from, to };
+}
+
+/** Whether a day is in the range. An income with no day only passes when no date was chosen. */
+export function matchesDates(date: string | undefined, range: DateRange = NO_DATES): boolean {
+  const { from, to } = orderedDates(range);
+  if (!from && !to) return true;
+  return Boolean(date) && (!from || date! >= from) && (!to || date! <= to);
+}
+
+/** "29/12", "27/12 a 29/12", "desde 27/12", "até 29/12"; null when no date was chosen. */
+export function dateRangeLabel(range: DateRange): string | null {
+  const { from, to } = orderedDates(range);
+  const day = (iso: string) => `${iso.slice(8, 10)}/${iso.slice(5, 7)}`;
+  if (from && to) return from === to ? day(from) : `${day(from)} a ${day(to)}`;
+  if (from) return `desde ${day(from)}`;
+  return to ? `até ${day(to)}` : null;
 }
 
 function textMatches(text: string, tagIds: readonly string[] | undefined, filter: EntryFilter): boolean {
@@ -194,20 +226,25 @@ function textMatches(text: string, tagIds: readonly string[] | undefined, filter
 
 /**
  * Whether an expense stays in the Lançamentos list: one of the chosen categories **and** one of the
- * chosen tags (each list empty meaning "any"), and the search.
+ * chosen tags (each list empty meaning "any"), made in the chosen days, and the search.
  */
 export function expenseMatches(expense: Expense, filter: EntryFilter): boolean {
   const categories = filter.categories ?? [];
   return (
     (categories.length === 0 || categories.includes(quickCategoryKey(expense))) &&
     matchesTags(expense.tagIds, filter.tagIds) &&
+    matchesDates(expenseListDate(expense), filter.dates) &&
     textMatches(expense.description, expense.tagIds, filter)
   );
 }
 
-/** The same for an income: its tags and the search (incomes have no category filter). */
+/** The same for an income: its tags, its day and the search (incomes have no category filter). */
 export function incomeMatches(income: Income, filter: EntryFilter): boolean {
-  return matchesTags(income.tagIds, filter.tagIds) && textMatches(income.source, income.tagIds, filter);
+  return (
+    matchesTags(income.tagIds, filter.tagIds) &&
+    matchesDates(income.date, filter.dates) &&
+    textMatches(income.source, income.tagIds, filter)
+  );
 }
 
 /** Where a tag was, so "Desfazer" after deleting it puts it back exactly there. */

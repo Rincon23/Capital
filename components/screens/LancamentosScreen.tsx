@@ -25,6 +25,7 @@ import { TagDot, TagPills } from '@/components/tags/TagPills';
 import { useConfirm } from '@/components/ui/ConfirmSheet';
 import { useToast } from '@/components/ui/Toast';
 import {
+  dateRangeLabel,
   expenseDayLabel,
   expenseListDate,
   formatBRL,
@@ -35,6 +36,7 @@ import {
   incomeMatches,
   tagColor,
   tagsOfKind,
+  NO_DATES,
   REIMBURSABLE_EXPLANATION,
   UNCOUNTED_ADVICE,
   UNCOUNTED_EXPLANATION,
@@ -42,6 +44,7 @@ import {
   specialCategoryLabel,
   sum,
   type CategoryKind,
+  type DateRange,
   type Expense,
   type Income,
   type Month,
@@ -49,6 +52,7 @@ import {
   type TopicConfig,
 } from '@/lib/budget';
 import { isModuleOn } from '@/lib/modules';
+import { addDays, daysInMonth, zonedToday } from '@/lib/reminders/time';
 import { usePendingReimbursables } from '@/lib/hooks/usePendingReimbursables';
 import { receivePart, setReimbursed } from '@/lib/storage';
 
@@ -106,6 +110,8 @@ function Lancamentos({
   const [filter, setFilter] = useState<LancamentosFilter[]>(initialFilter ? [initialFilter] : []);
   /** Tag ids of either kind: the tab on screen uses the ones of its own kind. */
   const [tagFilter, setTagFilter] = useState<string[]>(initialTags ?? []);
+  /** The days on screen ("De" and "Até"), for both tabs. */
+  const [dates, setDates] = useState<DateRange>(NO_DATES);
   const [filtering, setFiltering] = useState(false);
   const [search, setSearch] = useState('');
   const [configuring, setConfiguring] = useState(false);
@@ -184,21 +190,21 @@ function Lancamentos({
   // reversed before the (stable) sort by day, the last one made tops its day.
   const filteredExpenses = useMemo(() => {
     if (!monthData) return [];
-    const by = { categories: filter, tagIds: expenseTagFilter, search, tags: settings?.tags };
+    const by = { categories: filter, tagIds: expenseTagFilter, search, tags: settings?.tags, dates };
     return [...monthData.expenses]
       .reverse()
       .filter((e) => expenseMatches(e, by))
       .sort((a, b) => expenseListDate(b).localeCompare(expenseListDate(a)));
-  }, [monthData, filter, expenseTagFilter, search, settings?.tags]);
+  }, [monthData, filter, expenseTagFilter, search, settings?.tags, dates]);
 
   const filteredIncomes = useMemo(() => {
     if (!monthData) return [];
-    const by = { tagIds: incomeTagFilter, search, tags: settings?.tags };
+    const by = { tagIds: incomeTagFilter, search, tags: settings?.tags, dates };
     return [...monthData.incomes]
       .reverse()
       .filter((i) => incomeMatches(i, by))
       .sort((a, b) => (b.date ?? '').localeCompare(a.date ?? ''));
-  }, [monthData, incomeTagFilter, search, settings?.tags]);
+  }, [monthData, incomeTagFilter, search, settings?.tags, dates]);
 
   const header = (
     <PageHeader
@@ -301,7 +307,7 @@ function Lancamentos({
 
   /** The list of "Reembolso": owed from any month up to this one, and what this month got back. */
   const matches = (expense: Expense) =>
-    expenseMatches(expense, { tagIds: expenseTagFilter, search, tags: settings.tags });
+    expenseMatches(expense, { tagIds: expenseTagFilter, search, tags: settings.tags, dates });
   const owedEntries = (owed.pending ?? []).filter((entry) => matches(entry.expense));
   const paidEntries = [
     ...filteredExpenses.filter((expense) => expense.reimbursedAt).map((expense) => ({ month, expense })),
@@ -316,8 +322,28 @@ function Lancamentos({
       : onlyReimbursable
         ? owedEntries.length + paidEntries.length
         : filteredExpenses.length;
-  /** How many filters the tab on screen has on: its categories (Gastos only) and its tags. */
-  const activeFilters = (tab === 'expenses' ? filter.length : 0) + tabTagFilter.length;
+  const datesLabel = dateRangeLabel(dates);
+  /** How many filters the tab on screen has on: its categories (Gastos only), its tags and the days. */
+  const activeFilters = (tab === 'expenses' ? filter.length : 0) + tabTagFilter.length + (datesLabel ? 1 : 0);
+  // The days the calendar offers: the month's, and any other a line on the list has.
+  const listedDays = [
+    `${month}-01`,
+    `${month}-${daysInMonth(Number(month.slice(0, 4)), Number(month.slice(5)))}`,
+    ...(tab === 'income'
+      ? monthData.incomes.flatMap((income) => income.date ?? [])
+      : [...monthData.expenses, ...(onlyReimbursable ? (owed.pending ?? []).map((entry) => entry.expense) : [])].map(
+          expenseListDate,
+        )),
+  ].sort();
+  const today = zonedToday();
+  /** One tap for the usual days, while the month on screen is today's. */
+  const quickDates: { label: string; range: DateRange }[] = today.startsWith(month)
+    ? [
+        { label: 'Hoje', range: { from: today, to: today } },
+        { label: 'Ontem', range: { from: addDays(today, -1), to: addDays(today, -1) } },
+        { label: 'Últimos 7 dias', range: { from: addDays(today, -6), to: today } },
+      ]
+    : [];
   const tagName = (id: string) => tabTags.find((tag) => tag.id === id)?.name ?? '—';
 
   function handleEditIncome(income: Income) {
@@ -339,6 +365,7 @@ function Lancamentos({
   /** "Ver todos": every filter of the tab on screen goes. */
   function clearFilters() {
     if (tab === 'expenses') setFilter([]);
+    setDates(NO_DATES);
     setTagFilter((current) => current.filter((id) => !tabTags.some((tag) => tag.id === id)));
   }
 
@@ -409,11 +436,11 @@ function Lancamentos({
             aria-label={
               tab === 'income'
                 ? activeFilters > 0
-                  ? `Filtrar por tag (${activeFilters} escolhidas)`
-                  : 'Filtrar por tag'
+                  ? `Filtrar por tag ou data (${activeFilters} filtros)`
+                  : 'Filtrar por tag ou data'
                 : activeFilters > 0
-                  ? `Filtrar por categoria ou tag (${activeFilters} escolhidas)`
-                  : 'Filtrar por categoria ou tag'
+                  ? `Filtrar por categoria, tag ou data (${activeFilters} filtros)`
+                  : 'Filtrar por categoria, tag ou data'
             }
             data-tour="lancamentos-filtro"
             className={`relative flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-lg border px-3 text-sm font-semibold ${
@@ -460,6 +487,17 @@ function Lancamentos({
                 <X aria-hidden className="h-4 w-4" />
               </button>
             ))}
+            {datesLabel && (
+              <button
+                type="button"
+                onClick={() => setDates(NO_DATES)}
+                aria-label={`Tirar a data (${datesLabel}) do filtro`}
+                className="bg-primary text-primary-foreground flex min-h-[32px] items-center gap-1 rounded-full pr-2 pl-3 text-sm font-medium"
+              >
+                {datesLabel}
+                <X aria-hidden className="h-4 w-4" />
+              </button>
+            )}
             <button
               type="button"
               onClick={clearFilters}
@@ -577,6 +615,7 @@ function Lancamentos({
               (tab === 'expenses' &&
               onlyReimbursable &&
               search.trim() === '' &&
+              !datesLabel &&
               expenseTagFilter.length === 0 ? (
                 // "Reembolso" alone with nothing in it is good news, not a filter that found nothing.
                 // While what earlier months still owe is on its way, nothing is said yet.
@@ -636,6 +675,8 @@ function Lancamentos({
         <BottomSheet
           open
           title={tab === 'income' ? 'Filtrar rendas' : 'Filtrar gastos'}
+          // Each choice is already on: closing keeps it, there is nothing to save.
+          confirmDiscard={false}
           onClose={() => setFiltering(false)}
         >
           <div className="flex flex-col gap-4">
@@ -673,6 +714,42 @@ function Lancamentos({
                 engrenagem.
               </p>
             )}
+            <p className="text-muted text-sm">Data:</p>
+            {quickDates.length > 0 && (
+              <div className="flex flex-wrap gap-2">
+                {quickDates.map(({ label, range }) => {
+                  const selected = dates.from === range.from && dates.to === range.to;
+                  return (
+                    <Chip
+                      key={label}
+                      label={label}
+                      selected={selected}
+                      onClick={() => setDates(selected ? NO_DATES : range)}
+                    />
+                  );
+                })}
+              </div>
+            )}
+            <div className="grid grid-cols-2 gap-3">
+              {(
+                [
+                  ['from', 'De'],
+                  ['to', 'Até'],
+                ] as const
+              ).map(([side, label]) => (
+                <label key={side} className="text-muted flex min-w-0 flex-col gap-1.5 text-sm">
+                  {label}
+                  <input
+                    type="date"
+                    value={dates[side]}
+                    min={listedDays[0]}
+                    max={listedDays[listedDays.length - 1]}
+                    onChange={(event) => setDates((current) => ({ ...current, [side]: event.target.value }))}
+                    className="border-border bg-background text-foreground focus:ring-primary min-h-[44px] w-full min-w-0 rounded-lg border px-3 py-2 text-base outline-none focus:ring-2"
+                  />
+                </label>
+              ))}
+            </div>
             <div className="flex gap-3 pt-1">
               <button
                 type="button"

@@ -947,7 +947,9 @@ em `lib/budget/tags.ts`.
   junto das categorias). Dentro das tags é "ou", dentro das categorias também, e entre as duas é
   "e" ("Prazeres" + "Restaurante"). A linha "N gastos · R$ X" responde "quanto foi no
   mercado este mês"; a busca também acha pelo nome da tag; e o filtro de tag vai junto ao trocar
-  de mês (`?tags=`). Cada linha mostra as tags em pílulas `#Mercado` (duas e "+N").
+  de mês (`?tags=`). **Data**: "De" e "Até" (um lado só também vale) e, no mês de hoje, "Hoje",
+  "Ontem" e "Últimos 7 dias"; usa a data que a lista mostra, junta com as outras por "e" e sai ao
+  trocar de mês. Renda sem dia não aparece com uma data escolhida. Cada linha mostra as tags em pílulas `#Mercado` (duas e "+N").
 - **Editar**: na engrenagem de Lançamentos (seção Tags) e em "Editar tags" no formulário. Criar,
   renomear e trocar a cor salvam na hora (o lançamento guarda o id, então o nome novo vale em
   todo lugar). **Apagar** diz de quantos lançamentos ela sai e a tira de todos, das contas do mês

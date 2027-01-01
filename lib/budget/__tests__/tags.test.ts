@@ -7,6 +7,7 @@ import {
   TAG_LIMITS,
   cleanTagIds,
   createTag,
+  dateRangeLabel,
   expenseMatches,
   incomeMatches,
   nextTagColor,
@@ -205,6 +206,32 @@ describe('filtro de Lançamentos', () => {
       .reduce((s, e) => s + e.amount, 0);
     expect(total).toBe(130);
     expect(shown({ tagIds: ['mercado', 'viagem'], search: '' })).toEqual(['feira', 'padaria', 'hotel']);
+  });
+
+  it('por data: os dois dias contam, um lado só vale, e invertido também', () => {
+    const days = ['2026-12-01', '2026-12-10', '2026-12-20'].map((date) => expense(date, { date }));
+    const inDates = (from: string, to: string) =>
+      days.filter((e) => expenseMatches(e, { tagIds: [], search: '', dates: { from, to } })).map((e) => e.id);
+    expect(inDates('', '')).toHaveLength(3);
+    expect(inDates('2026-12-10', '2026-12-20')).toEqual(['2026-12-10', '2026-12-20']);
+    expect(inDates('2026-12-20', '2026-12-10')).toEqual(['2026-12-10', '2026-12-20']);
+    expect(inDates('2026-12-10', '2026-12-10')).toEqual(['2026-12-10']);
+    expect(inDates('2026-12-10', '')).toEqual(['2026-12-10', '2026-12-20']);
+    expect(inDates('', '2026-12-09')).toEqual(['2026-12-01']);
+    // A compra parcelada vale pelo dia que a lista mostra: o da compra.
+    const charge = expense('parcela', { date: '2026-12-10', purchaseDate: '2026-11-28' });
+    expect(expenseMatches(charge, { tagIds: [], search: '', dates: { from: '2026-12-01', to: '' } })).toBe(false);
+    const noDay = { id: 'r', source: 'Renda', amount: 1 };
+    expect(incomeMatches(noDay, { tagIds: [], search: '' })).toBe(true);
+    expect(incomeMatches(noDay, { tagIds: [], search: '', dates: { from: '2026-12-01', to: '' } })).toBe(false);
+  });
+
+  it('a data escolhida, dita em poucas letras', () => {
+    expect(dateRangeLabel({ from: '', to: '' })).toBeNull();
+    expect(dateRangeLabel({ from: '2026-12-29', to: '2026-12-29' })).toBe('29/12');
+    expect(dateRangeLabel({ from: '2026-12-27', to: '2026-12-29' })).toBe('27/12 a 29/12');
+    expect(dateRangeLabel({ from: '2026-12-27', to: '' })).toBe('desde 27/12');
+    expect(dateRangeLabel({ from: '', to: '2026-12-29' })).toBe('até 29/12');
   });
 
   it('entre categorias e tags é "e"', () => {
