@@ -681,6 +681,11 @@ que funciona sem abrir o app (token assinado, igual ao "Realizado" dos lembretes
       "No banco: …" ao lado; o nome do banco fica em `bank_description`, à parte, e a busca de
       Lançamentos também acha por ele; sem descrição, ele aparece na lista) e, embaixo, "Procurar nos gastos" e "Ignorar". Débito sugere
       gasto, crédito sugere renda;
+      **A mesma loja de novo**: o nome que a pessoa deu antes volta (`usedName`, de `nameMemory`:
+      lê os gastos e parcelados que já têm `bank_description`, o mais recente manda, então um nome
+      corrigido em Lançamentos já vale). A linha diz "Entra como “Pão”" e "Lançar" usa esse nome;
+      no formulário a Descrição continua vazia, com o botão "Usar “Pão”". Vale também em "Faltam
+      aqui", no Cartão;
     - **"Procurar nos gastos"** (nos recebimentos, "Procurar nas rendas"): lista o que a pessoa
       lançou no mês (nos recebimentos, as rendas do mês e os "Reembolso", em aberto ou já
       recebidos), com busca pela descrição ou pelo valor e o selo "mesmo valor". O que já está

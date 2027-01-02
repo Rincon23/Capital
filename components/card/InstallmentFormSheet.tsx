@@ -27,6 +27,7 @@ import { useCards } from '@/components/cards/CardsProvider';
 import { CardPicker } from '@/components/ui/CardPicker';
 import { CategoryPicker, type CategoryValue } from '@/components/ui/CategoryPicker';
 import { useConfirm } from '@/components/ui/ConfirmSheet';
+import { UsedNameChip } from '@/components/ui/UsedNameChip';
 import { useReopenMonths } from '@/components/month/useReopenMonths';
 import { ClosedMonthsNotice, closedMonthsOf, joinMonths } from './ClosedMonthsNotice';
 import { InstallmentOptions, MAX_INSTALLMENTS } from './InstallmentOptions';
@@ -54,6 +55,7 @@ const LOCKED_ACCOUNTING =
 export function InstallmentFormSheet({
   plan,
   draft,
+  usedName,
   topics,
   specialCategories,
   showReimbursable,
@@ -71,6 +73,8 @@ export function InstallmentFormSheet({
    * start from it, and saving registers it as new.
    */
   draft?: Partial<InstallmentPlan>;
+  /** What the person called the last purchase of this shop, offered under the empty name. */
+  usedName?: string | null;
   topics: TopicConfig[];
   specialCategories: SpecialCategoryLabels;
   showReimbursable: boolean;
@@ -269,6 +273,7 @@ export function InstallmentFormSheet({
       <form onSubmit={handleSubmit} className="flex flex-col gap-5">
         <AmountInput value={total} onChange={setTotal} label={perCharge ? 'Valor de cada parcela' : 'Valor total da compra'} autoFocus={!plan} />
 
+        <div className="flex flex-col gap-2">
         <label className="text-muted flex flex-col gap-1.5 text-sm font-medium">
           Nome da compra
           {bankDescription && (
@@ -282,6 +287,8 @@ export function InstallmentFormSheet({
             className={INPUT}
           />
         </label>
+        {!name.trim() && <UsedNameChip name={usedName} onUse={setName} />}
+        </div>
 
         <label className="text-muted flex flex-col gap-1.5 text-sm font-medium">
           Data da compra

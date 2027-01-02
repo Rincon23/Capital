@@ -405,6 +405,23 @@ export function memoryKey(description: string): string {
 }
 
 /**
+ * What the person called each purchase the bank named before: bank name (`memoryKey`) → their own
+ * words, the latest first in `entries`. An entry still with the bank's name teaches nothing.
+ */
+export function nameMemory(
+  entries: { description: string; bankDescription: string | null }[],
+): Map<string, string> {
+  const memory = new Map<string, string>();
+  for (const { description, bankDescription } of entries) {
+    const own = description.trim();
+    if (!bankDescription || !own || own === bankDescription) continue;
+    const key = memoryKey(bankDescription);
+    if (key && !memory.has(key)) memory.set(key, own);
+  }
+  return memory;
+}
+
+/**
  * The category to suggest, in this order: what the person chose before for the same description,
  * a category named in the description itself, Pluggy's category matched to the person's own
  * category names, and then to the default categories they kept (`presets`: preset → topic id).
@@ -509,6 +526,8 @@ export interface ReviewItem {
   /** On a Pix, who it came from or went to, when some bank said a name ("Pix de Ana Souza"). */
   counterpart: string | null;
   category: CategoryOption | null;
+  /** What the person called the last purchase the bank named like this ("Pão"), when it still asks for a tap. */
+  usedName: string | null;
   installments: {
     count: number;
     numbers: number[];

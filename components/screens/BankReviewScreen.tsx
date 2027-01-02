@@ -38,6 +38,7 @@ import {
   type ReviewSide,
 } from '@/lib/banks';
 import {
+  createId,
   currentMonthKey,
   formatBRL,
   formatDayMonth,
@@ -240,7 +241,7 @@ function Review() {
   }
 
   const incomeOf = (item: ReviewItem): Income => ({
-    id: crypto.randomUUID(),
+    id: createId(),
     source: item.counterpart ?? (item.payer ? tidyName(item.payer) : entryDescription(item.description)),
     // Tied in part: what is still missing.
     amount: item.partial?.remaining ?? item.amount,
@@ -248,11 +249,13 @@ function Review() {
   });
 
   // What the bank called it (a Pix sent, whom it went to) stands for the description until the person
-  // writes one: the form opens it empty, and "Lançar" straight from the list keeps the bank's name.
+  // writes one: the form opens it empty, and "Lançar" straight from the list keeps the bank's name — or
+  // takes the name they gave the same shop before (`named`), which the line says it will.
   const bankNamed = (name: string) => ({ description: name, bankDescription: name });
 
-  const draftOf = (item: ReviewItem): Partial<Expense> => ({
+  const draftOf = (item: ReviewItem, named = false): Partial<Expense> => ({
     ...bankNamed(item.counterpart ?? entryDescription(item.description)),
+    ...(named && item.usedName ? { description: item.usedName } : {}),
     amount: item.partial?.remaining ?? item.amount,
     date: item.date,
     ...(item.category ? { categoryKind: item.category.categoryKind, topicId: item.category.topicId } : {}),
@@ -317,14 +320,14 @@ function Review() {
       open(item);
       return;
     }
-    const draft = draftOf(item);
+    const draft = draftOf(item, true);
     void tap(
       item,
       {
         action: 'expense',
         transactionIds: item.transactionIds,
         month: item.date.slice(0, 7),
-        expense: { ...(draft as Expense), id: crypto.randomUUID(), categoryKind: item.category.categoryKind },
+        expense: { ...(draft as Expense), id: createId(), categoryKind: item.category.categoryKind },
       },
       `Lançado em ${item.category.label}.`,
     );
@@ -846,6 +849,7 @@ function Review() {
           reimbursableEnabled={isModuleOn(settings, 'reimbursable')}
           cardEnabled={cardOn}
           draft={form.draft}
+          usedName={form.item.usedName}
           title="Conferir gasto"
           onClose={() => setForm(null)}
           onSave={async (expense) => {
@@ -883,6 +887,7 @@ function Review() {
       {form?.kind === 'plan' && (
         <InstallmentFormSheet
           draft={form.draft}
+          usedName={form.item.usedName}
           topics={settings.topics}
           specialCategories={settings.specialCategories}
           showReimbursable={isModuleOn(settings, 'reimbursable')}
@@ -1479,6 +1484,12 @@ function ReviewRow({
           <Tag aria-hidden className="h-3.5 w-3.5" />
           {item.category?.label ?? 'Categoria não informada'}
         </span>
+      )}
+      {item.usedName && !(showMisplaced && item.misplaced) && (
+        <p className="text-foreground text-sm break-words">
+          {item.kind === 'expense' && item.category ? 'Entra como' : 'Da outra vez:'}{' '}
+          <span className="font-semibold">“{item.usedName}”</span>
+        </p>
       )}
 
       {showMisplaced && item.misplaced ? (

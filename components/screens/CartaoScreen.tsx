@@ -581,6 +581,7 @@ function BillTab({
             cardId: card.id,
             source: 'import',
           }}
+          usedName={bank.launching.usedName}
           onClose={() => bank.launch(null)}
           onSave={async (expense) => {
             const missing = bank.launching!;

@@ -30,7 +30,16 @@ import {
   type BankDataTransactions,
   type BankInvestmentDetails,
 } from '@/lib/banks/data';
-import { counterpartName, IGNORE_LABELS, ignoreReason, namesByDocument, shortName } from '@/lib/banks/review';
+import {
+  counterpartName,
+  entryDescription,
+  IGNORE_LABELS,
+  ignoreReason,
+  memoryKey,
+  nameMemory,
+  namesByDocument,
+  shortName,
+} from '@/lib/banks/review';
 import {
   commonDay,
   compareBill,
@@ -928,9 +937,19 @@ export class PostgresBanksRepository {
       ),
     );
 
+    const names = await this.nameMemory();
+    /** What the person called the same shop before, on each purchase missing here. */
+    const named = (check: BankBillCheck): BankBillCheck => ({
+      ...check,
+      missing: check.missing.map((item) => {
+        const usedName = names.get(memoryKey(entryDescription(item.description)));
+        return usedName ? { ...item, usedName } : item;
+      }),
+    });
+
     if (near.length > 0) {
       const ids = new Set(near.map((item) => item.billId));
-      return compareBill({
+      return named(compareBill({
         kind: 'closed',
         otherLines,
         inBill: all.filter((tx) => tx.billId !== null && ids.has(tx.billId)),
@@ -940,7 +959,7 @@ export class PostgresBanksRepository {
         bankDueDate: near.map((item) => item.dueDate).sort()[0],
         dueDateOfBill,
         updatedAt,
-      });
+      }));
     }
     // The open bill: what the bank has of the bill's days that is on no closed bill yet. Of an
     // instalment, only the first: the others belong to the bills of the months to come.
@@ -951,7 +970,7 @@ export class PostgresBanksRepository {
         (tx.purchaseDate ?? tx.date) <= bill.to &&
         (tx.installmentNumber === null || tx.installmentNumber <= 1),
     );
-    return compareBill({
+    return named(compareBill({
       kind: 'open',
       otherLines,
       inBill: inOpen,
@@ -961,7 +980,7 @@ export class PostgresBanksRepository {
       bankDueDate: null,
       dueDateOfBill,
       updatedAt,
-    });
+    }));
   }
 
   /** Ties a bank card to a Capital card (null: "não informado"). */
@@ -1148,6 +1167,39 @@ export class PostgresBanksRepository {
     return new Map(
       rows.map((row) => [row.key, { categoryKind: row.categoryKind, ...(row.topicId ? { topicId: row.topicId } : {}) }]),
     );
+  }
+
+  /** What the person called the purchases of each shop (`nameMemory`), as their entries say it today. */
+  async nameMemory(): Promise<Map<string, string>> {
+    const [spent, split] = await Promise.all([
+      this.db
+        .select({ description: expenses.description, bankDescription: expenses.bankDescription, date: expenses.date })
+        .from(expenses)
+        .where(
+          and(
+            eq(expenses.userId, this.userId),
+            isNotNull(expenses.bankDescription),
+            // The instalments of a purchase carry its name: the purchase itself is read below.
+            isNull(expenses.installmentId),
+            ne(expenses.description, expenses.bankDescription),
+          ),
+        ),
+      this.db
+        .select({
+          description: installments.name,
+          bankDescription: installments.bankDescription,
+          date: sql<string>`coalesce(${installments.purchaseDate}, ${installments.firstDebitDate})::text`,
+        })
+        .from(installments)
+        .where(
+          and(
+            eq(installments.userId, this.userId),
+            isNotNull(installments.bankDescription),
+            ne(installments.name, installments.bankDescription),
+          ),
+        ),
+    ]);
+    return nameMemory([...spent, ...split].sort((a, b) => b.date.localeCompare(a.date)));
   }
 
   /** The next transaction that reads like `key` is suggested this category. */

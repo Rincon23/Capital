@@ -6,10 +6,10 @@ import { BankReviewScreen } from '../BankReviewScreen';
 
 /** "Foi um reembolso" on a Pix received: out of a purchase already entered, or a new one. */
 
-const mocks = vi.hoisted(() => ({ getReview: vi.fn(), review: vi.fn(), showToast: vi.fn(), settings: null as unknown }));
+const mocks = vi.hoisted(() => ({ getReview: vi.fn(), review: vi.fn(), showToast: vi.fn(), settings: null as unknown, search: 'tipo=recebimentos' }));
 
 vi.mock('next/navigation', () => ({
-  useSearchParams: () => new URLSearchParams('tipo=recebimentos'),
+  useSearchParams: () => new URLSearchParams(mocks.search),
   useRouter: () => ({ push: vi.fn(), replace: vi.fn(), back: vi.fn() }),
   usePathname: () => '/bancos/conferir',
 }));
@@ -50,6 +50,7 @@ const pix = {
   payer: 'Vinícius Rodrigues',
   counterpart: 'Vinícius Rodrigues',
   category: null,
+  usedName: null,
   installments: null,
   match: null,
   misplaced: null,
@@ -91,6 +92,7 @@ const review = (): BankReview => ({
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mocks.search = 'tipo=recebimentos';
   mocks.settings = { ...createDefaultSettings(), modules: { expenses: true, reimbursable: true, banks: true } };
   mocks.getReview.mockResolvedValue(review());
   mocks.review.mockResolvedValue(review());
@@ -136,5 +138,45 @@ describe('"Foi um reembolso"', () => {
         '2026-12',
       ),
     );
+  });
+});
+
+describe('a mesma loja de novo', () => {
+  const bread: ReviewItem = {
+    ...pix,
+    key: 'pao',
+    transactionIds: ['pao'],
+    kind: 'expense',
+    description: 'Minuto Pa 5573 G',
+    amount: 12.5,
+    payer: null,
+    counterpart: null,
+    category: { categoryKind: 'fixedCost', label: 'Custos Fixos' } as ReviewItem['category'],
+    usedName: 'Pão',
+  };
+  beforeEach(() => {
+    mocks.search = 'tipo=gastos';
+    mocks.getReview.mockResolvedValue({ ...review(), expenses: { ...side(), missing: [bread] }, incomes: side() });
+  });
+
+  it('a linha mostra o nome de antes, e "Lançar" entra com ele, com o nome do banco à parte', async () => {
+    render(<BankReviewScreen />);
+    expect(await screen.findByText('“Pão”')).toBeTruthy();
+    expect(screen.getByText(/Entra como/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: /^Lançar/ }));
+    await waitFor(() => expect(mocks.review).toHaveBeenCalled());
+    const { expense } = mocks.review.mock.calls[0][0];
+    expect(expense.description).toBe('Pão');
+    expect(expense.bankDescription).toMatch(/^Minuto Pa/);
+  });
+
+  it('no formulário a descrição abre vazia, e um toque usa o nome de antes', async () => {
+    render(<BankReviewScreen />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Editar antes de lançar' }));
+    const field = screen.getByLabelText(/Descrição/) as HTMLInputElement;
+    expect(field.value).toBe('');
+    fireEvent.click(screen.getByRole('button', { name: 'Usar “Pão”' }));
+    expect(field.value).toBe('Pão');
+    expect(screen.queryByRole('button', { name: 'Usar “Pão”' })).toBeNull();
   });
 });

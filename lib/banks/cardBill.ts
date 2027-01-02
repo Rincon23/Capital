@@ -43,6 +43,8 @@ export interface BillMissing {
   amount: number;
   /** "3/10" for an instalment. */
   installment: string | null;
+  /** What the person called the last purchase of the same shop (see `nameMemory`). */
+  usedName?: string;
 }
 
 /** A line of the Capital bill that the bank has on another of its bills. */

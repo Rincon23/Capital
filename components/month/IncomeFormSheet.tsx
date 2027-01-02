@@ -2,6 +2,7 @@
 
 import { useMemo, useState } from 'react';
 import {
+  createId,
   INCOME_ONE_TOPIC_ADVICE,
   INCOME_ONE_TOPIC_EXPLANATION,
   amountToInputValue,
@@ -109,7 +110,7 @@ export function IncomeFormSheet({
 
     setSaving(true);
     try {
-      const id = initial?.id ?? crypto.randomUUID();
+      const id = initial?.id ?? createId();
       await reopenMonths(reopen, () =>
         onSave({
           id,

@@ -4,6 +4,7 @@ import {
   bankInstallmentIn,
   counterpartName,
   coverage,
+  entryDescription,
   entryWhere,
   findDuplicate,
   findDuplicateIncome,
@@ -111,6 +112,7 @@ function baseItem(
     partial: null,
     split: null,
     received: null,
+    usedName: null,
   };
 }
 
@@ -576,6 +578,13 @@ export async function buildReview(
       if ('expense' in duplicate) taken.out.add(duplicate.expense.id);
       else taken.in.add(duplicate.income.id);
     }
+  }
+
+  // The same shop again: what the person called it the last time.
+  const names = await banks.nameMemory();
+  for (const { place, item } of placed) {
+    if (place !== 'missing' || item.kind === 'income') continue;
+    item.usedName = names.get(memoryKey(item.counterpart ?? entryDescription(item.description))) ?? null;
   }
 
   placed.sort((a, b) => b.item.date.localeCompare(a.item.date) || b.item.amount - a.item.amount);

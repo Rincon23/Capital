@@ -88,6 +88,9 @@ valor da cota e data sempre aparecem, com "Não veio" quando faltam).
 - 2027-01-01: o nome que vem do banco fica em campo próprio (`bankDescription`, em gastos e
   parcelados) e a **Descrição abre vazia** para a pessoa dizer o que foi, com "No banco: …" ao lado.
   Enquanto ela não escreve, `description` é igual ao nome do banco (`ownText`) e a lista mostra ele.
+- 2027-01-02: **o nome dado antes volta quando a mesma loja aparece de novo** (`nameMemory`, lido dos
+  próprios lançamentos, sem tabela nova): "Entra como “Pão”" na linha e "Usar “Pão”" no formulário,
+  que continua abrindo com a Descrição vazia.
 - **Pendente**: os termos do Meu Pluggy sobre amigos usando a própria chave dentro do app (e-mail
   para a Pluggy sem resposta registrada) — confira antes de abrir o módulo para quem não é beta tester.
 - Dica de dev: o agendador de hora em hora continua com o código de quando o servidor subiu.

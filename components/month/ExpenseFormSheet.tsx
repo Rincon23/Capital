@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { CreditCard } from 'lucide-react';
 import {
+  createId,
   amountToInputValue,
   billDueDate,
   cardBillMonth,
@@ -41,6 +42,7 @@ import { BottomSheet } from '@/components/ui/BottomSheet';
 import { CardPicker } from '@/components/ui/CardPicker';
 import { CategoryPicker } from '@/components/ui/CategoryPicker';
 import { Chip } from '@/components/ui/Chip';
+import { UsedNameChip } from '@/components/ui/UsedNameChip';
 import { useConfirm } from '@/components/ui/ConfirmSheet';
 import { TagPicker } from '@/components/tags/TagPicker';
 import { useReopenMonths } from './useReopenMonths';
@@ -69,6 +71,8 @@ interface ExpenseFormSheetProps {
   initial?: Expense;
   /** A new expense filled in ahead (from the bank review or a bill of Contas do mês), still to be checked. */
   draft?: Partial<Expense>;
+  /** What the person called the last purchase of this shop, offered under the empty description. */
+  usedName?: string | null;
   /** Overrides the sheet's title, e.g. when the form is confirming a recurring expense. */
   title?: string;
   /** The category is already decided by whoever opened the form (a "Reembolso" from the bank): not asked. */
@@ -125,6 +129,7 @@ export function ExpenseFormSheet({
   cardEnabled = true,
   initial,
   draft,
+  usedName,
   title,
   hideCategory = false,
   note,
@@ -301,7 +306,7 @@ export function ExpenseFormSheet({
     const name = description.trim() || bankDescription || categoryLabel;
     const plan: InstallmentPlan | null = asPlan
       ? {
-          id: crypto.randomUUID(),
+          id: createId(),
           name,
           ...(bankDescription ? { bankDescription } : {}),
           categoryKind,
@@ -332,7 +337,7 @@ export function ExpenseFormSheet({
       await reopenMonths(reopen, async () => {
         if (plan && onSaveInstallment) return onSaveInstallment(plan);
         await onSave({
-          id: initial?.id ?? crypto.randomUUID(),
+          id: initial?.id ?? createId(),
           categoryKind,
           topicId: needsTopic ? topicId : undefined,
           description: name,
@@ -474,6 +479,7 @@ export function ExpenseFormSheet({
             </p>
           )}
 
+          <div className="flex flex-col gap-2">
           <label className="text-muted flex flex-col gap-1.5 text-sm font-medium">
             Descrição
             {bankDescription && (
@@ -493,6 +499,8 @@ export function ExpenseFormSheet({
               className="border-border bg-background text-foreground focus:ring-primary min-h-[44px] rounded-lg border px-3 py-2 text-base outline-none focus:ring-2"
             />
           </label>
+          {!description.trim() && <UsedNameChip name={usedName} onUse={setDescription} />}
+          </div>
 
           <label className="text-muted flex flex-col gap-1.5 text-sm font-medium">
             Data

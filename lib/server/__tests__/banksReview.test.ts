@@ -217,6 +217,13 @@ describe("the month's check", () => {
     ]);
     const [next] = (await check(deps)).expenses.missing;
     expect(next.category).toMatchObject({ categoryKind: 'topic', topicId: diversos });
+    // And with what the person called it, as the entry says it now.
+    expect(next.usedName).toBe('Mercado');
+    await repo.saveExpense(month, { ...expense, description: 'Compras da semana', source: 'import' });
+    expect((await check(deps)).expenses.missing[0].usedName).toBe('Compras da semana');
+    // Back to the bank's own name: nothing to suggest.
+    await repo.saveExpense(month, { ...expense, description: 'Assai Atacadista', source: 'import' });
+    expect((await check(deps)).expenses.missing[0].usedName).toBeNull();
   });
 
   it('spots the entry the person already made, and "É o mesmo" ties them', async () => {
